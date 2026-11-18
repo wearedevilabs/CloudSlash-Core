@@ -1,0 +1,246 @@
+# CloudSlash Drift Detection - Scheduled Infrastructure Monitoring
+#
+# This workflow runs on a schedule to detect infrastructure drift and unexpected
+# cost changes in your cloud environments.
+#
+# Features:
+# - Daily scheduled scans of all environments
+# - Compares current state against baseline
+# - Sends alerts on drift detection
+# - Tracks cost trends over time
+#
+# Required secrets:
+# - CLOUDSLASH_API_KEY: Your CloudSlash API key
+# - SLACK_WEBHOOK: Slack webhook for alerts (optional)
+# - AWS_ROLE_DEV: IAM role for dev account
+# - AWS_ROLE_STAGING: IAM role for staging account
+# - AWS_ROLE_PROD: IAM role for prod account
+
+name: CloudSlash Drift Detection
+
+on:
+  schedule:
+    # Run daily at 6 AM UTC (early morning for US, late day for EU)
+    - cron: '0 6 * * *'
+  
+  # Allow manual trigger for testing
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to scan (dev/staging/prod/all)'
+        required: false
+        default: 'all'
+      full_scan:
+        description: 'Run full scan (true) or quick check (false)'
+        required: false
+        default: 'false'
+
+env:
+  CLOUDSLASH_VERSION: "v1.0.0"
+  
+  # Alert thresholds
+  DRIFT_ALERT_THRESHOLD: "5"       # Alert if >5 resources drifted
+  COST_ALERT_THRESHOLD: "50"       # Alert if cost delta > $50/day
+  
+  # Slack channels for alerts
+  SLACK_CHANNEL_CRITICAL: "#infrastructure-alerts"
+  SLACK_CHANNEL_WARNING: "#infrastructure-warnings"
+
+jobs:
+  # Determine which environments to scan
+  setup:
+    name: Setup
+    runs-on: ubuntu-latest
+    outputs:
+      environments: ${{ steps.set-matrix.outputs.environments }}
+    steps:
+      - name: Set environment matrix
+        id: set-matrix
+        run: |
+          if [ "${{ github.event.inputs.environment }}" == "all" ] || [ -z "${{ github.event.inputs.environment }}" ]; then
+            echo 'environments=["dev","staging","prod"]' >> $GITHUB_OUTPUT
+          else
+            echo "environments=[\"${{ github.event.inputs.environment }}\"]" >> $GITHUB_OUTPUT
+          fi
+  
+  # Scan each environment
+  drift-scan:
+    name: Detect Drift (${{ matrix.environment }})
+    needs: setup
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      matrix:
+        environment: ${{ fromJson(needs.setup.outputs.environments) }}
+      fail-fast: false  # Scan all environments even if one fails
+    
+    steps:
+      - name: Checkout for baseline comparison
+        uses: actions/checkout@v4
+      
+      # Install CloudSlash
+      - name: Install CloudSlash
+        run: |
+          curl -sSL "https://github.com/DrSkyle/cloudslash/releases/download/${{ env.CLOUDSLASH_VERSION }}/cloudslash-linux-amd64.tar.gz" | tar -xz
+          sudo mv cloudslash /usr/local/bin/
+          cloudslash version
+      
+      # Configure AWS credentials
+      - name: Configure AWS credentials (${{ matrix.environment }})
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets[format('AWS_ROLE_{0}', matrix.environment)] }}
+          aws-region: us-east-1
+      
+      # Run drift detection scan
+      - name: Detect infrastructure drift
+        id: cloudslash
+        run: |
+          # Determine scan mode
+          if [ "${{ github.event.inputs.full_scan }}" == "true" ]; then
+            SCAN_MODE="--full-scan"
+          else
+            SCAN_MODE="--quick-check"
+          fi
+          
+          # Run scan with drift detection
+          cloudslash scan \
+            --config .cloudslash/config.yaml \
+            --environment ${{ matrix.environment }} \
+            --compare-to-baseline \
+            --baseline-path .cloudslash/baselines/${{ matrix.environment }}.json \
+            --drift-detection \
+            --drift-threshold ${{ env.DRIFT_ALERT_THRESHOLD }} \
+            $SCAN_MODE \
+            --output-format json \
+            --output-file drift-results.json \
+            --sync-to-saas \
+            --artifact-path drift-report.csv
+        continue-on-error: true
+        env:
+          CLOUDSLASH_API_KEY: ${{ secrets.CLOUDSLASH_API_KEY }}
+      
+      # Upload scan results
+      - name: Upload drift report
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-report-${{ matrix.environment }}
+          path: |
+            drift-results.json
+            drift-report.csv
+          retention-days: 90  # Keep drift history longer
+      
+      # Parse results for alerting
+      - name: Parse results
+        id: parse
+        if: always()
+        run: |
+          if [ -f drift-results.json ]; then
+            # Extract key metrics
+            EXIT_CODE=$(jq -r '.exitCode // 2' drift-results.json)
+            DRIFT_COUNT=$(jq -r '.summary.driftedResources // 0' drift-results.json)
+            COST_DELTA=$(jq -r '.summary.costDelta // 0' drift-results.json)
+            
+            echo "exit-code=$EXIT_CODE" >> $GITHUB_OUTPUT
+            echo "drift-count=$DRIFT_COUNT" >> $GITHUB_OUTPUT
+            echo "cost-delta=$COST_DELTA" >> $GITHUB_OUTPUT
+            
+            # Determine severity
+            if [ "$EXIT_CODE" -eq "3" ]; then
+              if [ "$DRIFT_COUNT" -gt "20" ] || [ "${COST_DELTA%.*}" -gt "200" ]; then
+                echo "severity=critical" >> $GITHUB_OUTPUT
+              elif [ "$DRIFT_COUNT" -gt "5" ] || [ "${COST_DELTA%.*}" -gt "50" ]; then
+                echo "severity=warning" >> $GITHUB_OUTPUT
+              else
+                echo "severity=info" >> $GITHUB_OUTPUT
+              fi
+            elif [ "$EXIT_CODE" -eq "0" ]; then
+              echo "severity=success" >> $GITHUB_OUTPUT
+            else
+              echo "severity=error" >> $GITHUB_OUTPUT
+            fi
+          else
+            echo "exit-code=2" >> $GITHUB_OUTPUT
+            echo "drift-count=0" >> $GITHUB_OUTPUT
+            echo "cost-delta=0" >> $GITHUB_OUTPUT
+            echo "severity=error" >> $GITHUB_OUTPUT
+          fi
+      
+      # Send Slack notification
+      - name: Send Slack alert
+        if: always()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "channel": "${{ steps.parse.outputs.severity == 'critical' && env.SLACK_CHANNEL_CRITICAL || env.SLACK_CHANNEL_WARNING }}",
+              "username": "CloudSlash Drift Bot",
+              "icon_emoji": "${{ steps.parse.outputs.severity == 'success' && ':white_check_mark:' || steps.parse.outputs.severity == 'warning' && ':warning:' || steps.parse.outputs.severity == 'critical' && ':rotating_light:' || ':x:' }}",
+              "attachments": [
+                {
+                  "color": "${{ steps.parse.outputs.severity }}",
+                  "title": "Infrastructure Drift Detected - ${{ matrix.environment }}",
+                  "title_link": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+                  "fields": [
+                    {
+                      "title": "Environment",
+                      "value": "${{ matrix.environment }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Drifted Resources",
+                      "value": "${{ steps.parse.outputs.drift-count }}",
+                      "short": true
+                    },
+                    {
+                      "title": "Cost Delta",
+                      "value": "${{ steps.parse.outputs.cost-delta >= 0 && '+' || '' }}${{ steps.parse.outputs.cost-delta }}/day",
+                      "short": true
+                    },
+                    {
+                      "title": "Exit Code",
+                      "value": "${{ steps.parse.outputs.exit-code }}",
+                      "short": true
+                    }
+                  ],
+                  "footer": "CloudSlash Drift Detection",
+                  "ts": ${{ github.event.repository.updated_at }}
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK }}
+      
+      # Update baseline if no drift
+      - name: Update baseline (if clean)
+        if: steps.parse.outputs.severity == 'success'
+        run: |
+          echo "No drift detected. Updating baseline for ${{ matrix.environment }}."
+          # CloudSlash automatically updates baseline when --update-baseline flag is used
+          # or sync-to-saas is enabled (which updates the cloud baseline)
+      
+      # Fail on critical drift
+      - name: Fail on critical drift
+        if: steps.parse.outputs.severity == 'critical'
+        run: |
+          echo "🚨 Critical drift detected in ${{ matrix.environment }}!"
+          echo "Drifted resources: ${{ steps.parse.outputs.drift-count }}"
+          echo "Cost delta: ${{ steps.parse.outputs.cost-delta }}"
+          exit 1
+
+  # Summary job
+  summary:
+    name: Drift Detection Summary
+    needs: [drift-scan]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Summary
+        run: |
+          echo "## CloudSlash Drift Detection Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "All scheduled drift detection scans have completed." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Check individual job logs for details on any drift detected." >> $GITHUB_STEP_SUMMARY

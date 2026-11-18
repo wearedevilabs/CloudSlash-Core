@@ -1,0 +1,33 @@
+CLOUDSLASH ┌─────┐                                                                                                                       
+│ ENT │                                                                                                                                  
+└─────┘    [1] Overview  [2] Detail  [3] Multi-Cloud  [4] S.A.U.  [5] Config                                                               
+────────────────────────────────────────────────────────────────────────────────────────────────────                                     
+                                                                                                                                         
+WASTE STREAM                       COST     ENGINE                                   ENGINES                                             
+─────────────────────────────────────────────────────────────────────                ────────────────────────────                        
+>           crn:aws::ec2:instance::i-0...    — /moDevi    DELETE                                                                         
+            crn:aws::ec2:volume::vol-0...    — /moDevi    DELETE                     Devi         2 nodes                                
+      [+] ec2 (2)                                        GROUP                       S.A.U.       0 BLOCKED                              
+  [+] AWS (2)                                        GROUP                           Oracle       1 at risk                              
+                                                                                     Tetris       auto-packing                           
+                                                                                     Dinic        $0 egress                              
+                                                                                                                                         
+                                                                                     ────────────────────────────                        
+                                                                                     SAVINGS                                             
+                                                                                                                                         
+                                                                                     $0                                                  
+                                                                                     monthly savings                                     
+                                                                                                                                         
+                                                                                       ░░░░░░░░░░░░░░░░░░░░░░░░░░  0%                    
+                                                                                                                                         
+                                                                                     ────────────────────────────                        
+                                                                                     CONNECTIONS                                         
+                                                                                                                                         
+                                                                                       0 cross-cloud links                               
+                                                                                                                                         
+                                                                                                                                         
+                                                                                                                                         
+  j/k navigate  ·  Enter expand/select  ·  / search  ·  p Terraform  ·  q Quarantine                                                     
+────────────────────────────────────────────────────────────────────────────────────────────────────                                     
+> A  [Tab] Ask AI                                                                                                                        
+  Devi: 2 nodes  ·  [c] Cost desc  ·  S.A.U.: 0 BLOCKED  ·  Savings: $0  ·  ● connected  ·  ● connected  ·  [Tab] AI  [1-5] Modes  [q] Quit

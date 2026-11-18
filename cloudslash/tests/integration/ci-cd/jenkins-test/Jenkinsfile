@@ -1,0 +1,286 @@
+# Jenkins CI/CD Integration Tests
+
+pipeline {
+    agent any
+
+    parameters {
+        string(name: 'PLATFORM', defaultValue: 'ALL', description: 'Platform to test (GITHUB_ACTIONS, GITLAB_CI, AZURE_PIPELINES, CIRCLECI)')
+        string(name: 'SCENARIO', defaultValue: 'ALL', description: 'Test scenario to run (happy-path, cost-increase, config-error, drift-detected, partial-data)')
+    }
+
+    environment {
+        CLOUDSLASH_VERSION = 'latest'
+        ARTIFACTS_DIR = "${PWD}/tests/integration/ci-cd/artifacts"
+        MOCK_SEED = '12345'
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 2, unit: 'HOURS')
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    stages {
+        stage('Setup') {
+            steps {
+                script {
+                    echo "=== CI/CD Integration Test Setup ==="
+                    echo "Platform: ${params.PLATFORM}"
+                    echo "Scenario: ${params.SCENARIO}"
+                    echo "Build: ${BUILD_NUMBER}"
+
+                    // Build CloudSlash CLI
+                    sh '''
+                        set -e
+                        echo "Building CloudSlash CLI..."
+                        cd ${WORKSPACE}
+                        go build -o cloudslash ./cmd/cloudslash-cli
+                        echo "✓ CloudSlash CLI built successfully"
+                    '''
+
+                    // Create output directories
+                    sh '''
+                        mkdir -p ${ARTIFACTS_DIR}
+                        echo "✓ Artifacts directory created"
+                    '''
+                }
+            }
+        }
+
+        stage('Test Scenarios') {
+            matrix {
+                axes {
+                    axis {
+                        name 'PLATFORM_AXIS'
+                        values 'GITHUB_ACTIONS', 'GITLAB_CI', 'AZURE_PIPELINES', 'CIRCLECI'
+                    }
+                    axis {
+                        name 'SCENARIO_AXIS'
+                        values 'happy-path', 'cost-increase', 'config-error', 'drift-detected', 'partial-data'
+                    }
+                }
+
+                exclude {
+                    x-axis {
+                        key 'SCENARIO_AXIS'
+                        value 'config-error'
+                    }
+                    y-axis {
+                        key 'PLATFORM_AXIS'
+                        value 'GITLAB_CI'
+                    }
+                }
+
+                stages {
+                    stage("Test ${PLATFORM_AXIS} - ${SCENARIO_AXIS}") {
+                        steps {
+                            script {
+                                def shouldRun = false
+                                if (params.PLATFORM == 'ALL' || params.PLATFORM == PLATFORM_AXIS) {
+                                    if (params.SCENARIO == 'ALL' || params.SCENARIO == SCENARIO_AXIS) {
+                                        shouldRun = true
+                                    }
+                                }
+                                if (!shouldRun) {
+                                    echo "Skipping ${PLATFORM_AXIS} - ${SCENARIO_AXIS}"
+                                    return
+                                }
+
+                                echo "=== Running ${PLATFORM_AXIS} - ${SCENARIO_AXIS} ==="
+
+                                def exitCode
+                                def scenarioName = SCENARIO_AXIS.toLowerCase()
+
+                                if (scenarioName == 'happy-path') {
+                                    sh '''
+                                        ./cloudslash scan \
+                                          --tfstate ${WORKSPACE}/tests/integration/ci-cd/fixtures/minimal-resources.tfstate \
+                                          --region us-east-1 \
+                                          --output-dir ${ARTIFACTS_DIR}/${scenarioName} \
+                                          --json
+                                    '''
+                                    exitCode = $?.exitValue
+                                } else if (scenarioName == 'cost-increase') {
+                                    sh '''
+                                        ./cloudslash scan \
+                                          --tfstate ${WORKSPACE}/tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                                          --region us-east-1 \
+                                          --baseline ${WORKSPACE}/tests/integration/ci-cd/fixtures/baseline.tfstate \
+                                          --cost-threshold 2000 \
+                                          --output-dir ${ARTIFACTS_DIR}/${scenarioName} \
+                                          --json
+                                    '''
+                                    exitCode = $?.exitValue
+                                } else if (scenarioName == 'config-error') {
+                                    sh '''
+                                        ./cloudslash scan \
+                                          --tfstate ${WORKSPACE}/tests/integration/ci-cd/fixtures/invalid-config.yaml \
+                                          --region us-east-1
+                                    '''
+                                    exitCode = $?.exitValue
+                                } else if (scenarioName == 'drift-detected') {
+                                    sh '''
+                                        ./cloudslash scan \
+                                          --tfstate ${WORKSPACE}/tests/integration/ci-cd/fixtures/drift.tfstate \
+                                          --baseline ${WORKSPACE}/tests/integration/ci-cd/fixtures/baseline.tfstate \
+                                          --output-dir ${ARTIFACTS_DIR}/${scenarioName} \
+                                          --json
+                                    '''
+                                    exitCode = $?.exitValue
+                                } else if (scenarioName == 'partial-data') {
+                                    sh '''
+                                        ./cloudslash scan \
+                                          --tfstate ${WORKSPACE}/tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                                          --region us-east-1 \
+                                          --output-dir ${ARTIFACTS_DIR}/${scenarioName} \
+                                          --json
+                                    '''
+                                    exitCode = $?.exitValue
+                                }
+
+                                def expectedExitCode
+                                switch (SCENARIO_AXIS) {
+                                    case 'happy-path': expectedExitCode = 0; break
+                                    case 'cost-increase': expectedExitCode = 1; break
+                                    case 'config-error': expectedExitCode = 2; break
+                                    case 'drift-detected': expectedExitCode = 3; break
+                                    case 'partial-data': expectedExitCode = 0; break
+                                }
+
+                                echo "Exit code: ${exitCode}"
+                                echo "Expected exit code: ${expectedExitCode}"
+
+                                if (exitCode == expectedExitCode) {
+                                    echo "✓ Exit code matches expected"
+                                    def artifactDir = "${ARTIFACTS_DIR}/${scenarioName}"
+                                    if [ -f "${ artifactDir}/cloudslash-check.json" ]; then
+                                        echo "✓ Test artifacts generated"
+                                    fi
+                                } else {
+                                    error "✗ Exit code mismatch. Expected ${expectedExitCode}, got ${exitCode}"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Generate Report') {
+            steps {
+                script {
+                    echo "=== Generating Integration Test Report ==="
+
+                    def reportContent = """|# CI/CD Integration Test Report
+                    |
+                    |## Test Information
+                    |- **Pipeline ID**: ${env.BUILD_ID}
+                    |- **Build Number**: ${env.BUILD_NUMBER}
+                    |- **Platform**: ${params.PLATFORM}
+                    |- **Scenario**: ${params.SCENARIO}
+                    |- **Timestamp**: ${new Date().format("yyyy-MM-dd HH:mm:ss UTC")}
+                    |
+                    |## Test Results
+                    |"""
+
+                    def scenarios = ['happy-path', 'cost-increase', 'config-error', 'drift-detected', 'partial-data']
+                    def results = [:]
+
+                    scenarios.each { scenario ->
+                        def dir = "${ARTIFACTS_DIR}/${scenario}"
+                        if (fileExists(dir)) {
+                            def exitFile = "${dir}/exit-code"
+                            def exitCode = 0
+                            if (fileExists(exitFile)) {
+                                exitCode = readFile(exitFile).trim().toInteger()
+                            }
+                            results[scenario] = exitCode
+                            reportContent += """|### ${scenario}
+                            |- Exit code: **${exitCode}**
+                            |- Status: ${exitCode == 0 ? '✓ PASS' : '✗ FAIL'}
+                            |
+                            |"""
+                        } else {
+                            results[scenario] = -1
+                            reportContent += """|### ${scenario}
+                            |- Status: **SKIPPED**
+                            |
+                            |"""
+                        }
+                    }
+
+                    // Save report
+                    writeFile file: 'test-report.md', text: reportContent
+
+                    // Publish report
+                    publishHTML([targetDir: 'test-report', reportFiles: 'test-report.md', reportName: 'Integration Test Report', reportTitles: 'CI/CD Integration Tests'])
+                }
+            }
+        }
+
+        stage('Upload Artifacts') {
+            steps {
+                script {
+                    archiveArtifacts artifacts: 'tests/integration/ci-cd/artifacts/*/', allowEmptyArchive: true
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            script {
+                echo "=== Integration Tests Completed Successfully ==="
+                emailext (
+                    subject: "[SUCCESS] CI/CD Integration Tests Passed",
+                    body: """
+                        <p>CI/CD Integration tests completed successfully!</p>
+
+                        <table>
+                            <tr><th>Platform</th><th>Scenario</th><th>Exit Code</th></tr>
+                            <tr><td>${params.PLATFORM}</td><td>${params.SCENARIO}</td><td>0</td></tr>
+                        </table>
+
+                        <p>Build: ${env.BUILD_URL}</p>
+                    """,
+                    to: "${env.NOTIFICATION_EMAIL}",
+                    mimeType: 'text/html'
+                )
+            }
+        }
+
+        failure {
+            script {
+                echo "=== Integration Tests Failed ==="
+                emailext (
+                    subject: "[FAILURE] CI/CD Integration Tests Failed",
+                    body: """
+                        <p>CI/CD Integration tests failed!</p>
+
+                        <p>Please check the test artifacts and logs for details.</p>
+
+                        <p>Build: ${env.BUILD_URL}</p>
+                    """,
+                    to: "${env.NOTIFICATION_EMAIL}",
+                    mimeType: 'text/html'
+                )
+            }
+        }
+
+        always {
+            script {
+                // Cleanup old artifacts
+                sh '''
+                    find ${ARTIFACTS_DIR} -type f -mmin +30 -delete 2>/dev/null || true
+                '''
+
+                // Archive coverage if available
+                if (fileExists('coverage.txt')) {
+                    publishCoverage(adaptForClassPath: true, coverageFilePath: 'coverage.txt')
+                }
+            }
+        }
+    }
+}

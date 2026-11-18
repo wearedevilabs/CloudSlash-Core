@@ -1,0 +1,40 @@
+# Build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Test files
+*.test
+*.out
+
+# Documentation
+.md
+docs/
+
+# Git
+.git/
+.gitignore
+
+# Sensitive files
+.env
+.env.*
+secrets/
+credentials.json
+
+# Node modules (if using npm)
+node_modules/
+
+# Application
+_artifacts/
+output/
+reports/

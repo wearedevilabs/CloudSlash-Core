@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+// This scaffold exposes the real v3 protocol; provider collection is not implemented.
+package source
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "time"
+
+ v3 "github.com/DrSkyle/cloudslash-plugin-sdk/shared/v3"
+)
+
+const PluginName = "cloudslash-plugin-[[.Name]]"
+const Version = "0.1.0"
+const CapabilityName = "read.inventory"
+
+var ErrNotImplemented = errors.New("provider collection and permission preflight must be implemented before use")
+var errInvalid = errors.New("invalid source request")
+var errCollection = errors.New("source collection failed; check provider permissions and scope")
+
+// Capability is the single declaration consumed by metadata and stream validation.
+// Declare real connection methods and data classes before publishing.
+func Capability() v3.Capability {
+ return v3.Capability{
+  Name: CapabilityName, Version: Version, Role: v3.Source, Effect: v3.Read,
+  Environments: []v3.Environment{v3.Hosted, v3.CustomerRunner},
+  InputSchema: "scan.request/v1", OutputSchema: "scan.batch/v1",
+  ConnectionMethodIDs: []string{"provider-config"},
+  ReadDataClasses: []string{"resource.observations"}, OutputDataClasses: []string{"resource.observations"},
+  Limits: v3.Limits{MaxBatchBytes: 64 << 10, MaxOutputBytes: 4 << 20, MaxResources: 10000, MaxDurationMS: 30000, MaxConcurrency: 4},
+  SupportsCancellation: true, SupportsPartial: true,
+ }
+}
+
+type Source struct { slots chan struct{} }
+func New() *Source { return &Source{slots: make(chan struct{}, Capability().Limits.MaxConcurrency)} }
+
+// Preflight must verify actual read permissions and return observed/reachable
+// scopes. Never return success merely because a credential was supplied.
+func (s *Source) Preflight(ctx context.Context, request v3.PreflightRequest) (v3.PreflightResult, error) {
+ if err := ctx.Err(); err != nil { return v3.PreflightResult{}, err }
+ if request.PluginName != PluginName || request.CapabilityName != CapabilityName || !validConfig(request.ConnectionConfig) { return v3.PreflightResult{}, errInvalid }
+ return v3.PreflightResult{}, ErrNotImplemented
+}
+
+func validConfig(raw json.RawMessage) bool { return len(raw) > 0 && len(raw) <= 16<<10 && json.Valid(raw) }
+
+func (s *Source) Scan(ctx context.Context, request v3.ScanRequest, emit func(v3.Batch) error) error {
+ return s.scan(ctx, request, emit, collect)
+}
+
+// collect is the provider implementation seam. Use ctx for every SDK request,
+// paginate every selected scope, and propagate emit errors immediately. All
+// returned batches pass through SDK validation before reaching the consumer.
+func collect(ctx context.Context, request v3.ScanRequest, emit func(v3.Batch) error) error {
+ if err := ctx.Err(); err != nil { return err }
+ return ErrNotImplemented
+}
+
+func (s *Source) scan(ctx context.Context, request v3.ScanRequest, emit func(v3.Batch) error, collect func(context.Context, v3.ScanRequest, func(v3.Batch) error) error) error {
+ if err := ctx.Err(); err != nil { return err }
+ capability := Capability()
+ ctx, cancel := context.WithTimeout(ctx, time.Duration(capability.Limits.MaxDurationMS)*time.Millisecond)
+ defer cancel()
+ if request.PluginName != PluginName || !validConfig(request.ConnectionConfig) || len(request.CapabilityInput) > 16<<10 || (len(request.CapabilityInput) > 0 && !json.Valid(request.CapabilityInput)) || emit == nil { return errInvalid }
+ validator, err := v3.NewStreamValidator(capability, request.ExpectedEnvelope, time.Now())
+ if err != nil { return errInvalid }
+ select { case s.slots <- struct{}{}: defer func() { <-s.slots }(); case <-ctx.Done(): return ctx.Err() }
+ // Collection and emission are synchronous: backpressure is preserved and the
+ // validator is used by one goroutine. Do not invoke emit concurrently.
+ var outputErr error
+ err = collect(ctx, request, func(batch v3.Batch) error {
+  if outputErr != nil { return outputErr }
+  duplicate, validationErr := validator.Receive(ctx, batch, time.Now())
+  if validationErr != nil { outputErr = errors.New("source emitted an invalid or out-of-bounds batch"); return outputErr }
+  if duplicate { return nil }
+  outputErr = emit(batch)
+  return outputErr
+ })
+ if ctx.Err() != nil { return ctx.Err() }
+ if outputErr != nil { return outputErr }
+ if errors.Is(err, ErrNotImplemented) { return ErrNotImplemented }
+ if err != nil { return errCollection } // Never expose credentials or raw provider diagnostics.
+ if !validator.Finished() { return errors.New("source stream ended without a final state") }
+ return nil
+}

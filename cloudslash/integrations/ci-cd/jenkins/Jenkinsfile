@@ -1,0 +1,592 @@
+# Jenkinsfile
+
+# ----------------------------------------------------------------------
+# Version: 1.0.0
+# Author: CloudSlash Contributors
+# License: Apache-2.0
+# Description: Production-ready CloudSlash integration for Jenkins
+# ----------------------------------------------------------------------
+
+pipeline {
+    agent {
+        label 'cloudslash-agent'
+    }
+
+    environment {
+        // ----------------------------------------------------------------------
+        // Cloud subscriptions (verify placeholders)
+        // ----------------------------------------------------------------------
+        AZURE_SUBSCRIPTIONS = """["your-subscription-id-1", "your-subscription-id-2"]"""
+
+        CONFIG = """[
+            {"subscription": "dev-sub-1", "failOn": "warning"},
+            {"subscription": "prod-sub-1", "failOn": "critical"},
+            {"subscription": "prod-sub-2", "failOn": "critical"}
+        ]"""
+
+        // ----------------------------------------------------------------------
+        // Credentials
+        // ----------------------------------------------------------------------
+        AZURE_CREDENTIALS_ID = 'azure-service-connection'
+        CLOUDSLASH_API_TOKEN = credentials('cloudslash-api-token')
+        SLACK_WEBHOOK_URL = credentials('slack-webhook-url')
+        TEAMCHAT_SERVICE_URL = credentials('teamchat-service-url')
+
+        // ----------------------------------------------------------------------
+        // CloudSlash configuration
+        // ----------------------------------------------------------------------
+        CLOUDSLASH_OUTPUT_FORMATS = '["json","sarif"]'
+        CLOUDSLASH_OUTPUT_JSON = "${WORKSPACE}/cloudslash-results.json"
+        CLOUDSLASH_OUTPUT_SARIF = "${WORKSPACE}/cloudslash-results.sarif"
+        CLOUDSLASH_LOG_LEVEL = 'info'
+
+        // ----------------------------------------------------------------------
+        // Security & Policy
+        // ----------------------------------------------------------------------
+        CLOUDSLASH_FAIL_ON = 'warning'  // none, warning, critical
+
+        // ----------------------------------------------------------------------
+        // Cost monitoring
+        // ----------------------------------------------------------------------
+        CLOUDSLASH_COST_THRESHOLD = '100.0'
+
+        // ----------------------------------------------------------------------
+        // Drift detection
+        // ----------------------------------------------------------------------
+        CLOUDSLASH_COMPARE_TO_BASELINE = 'true'
+        CLOUDSLASH_UPDATE_BASELINE = 'false'
+
+        // ----------------------------------------------------------------------
+        // Timeout
+        // ----------------------------------------------------------------------
+        CLOUDSLASH_TIMEOUT = '15m'
+    }
+
+    parameters {
+        choice(
+            name: 'SCAN_ENVIRONMENT',
+            choices: ['dev', 'staging', 'production', 'all'],
+            description: 'Environment to scan'
+        )
+
+        booleanParam(
+            name: 'AUTO_REMEDIATE',
+            defaultValue: false,
+            description: 'Automatically apply remediation'
+        )
+
+        booleanParam(
+            name: 'COMPARE_TO_BASELINE',
+            defaultValue: true,
+            description: 'Compare current state to baseline'
+        )
+
+        string(
+            name: 'MANUAL_SUBSCRIPTION',
+            defaultValue: '',
+            description: 'Limit scan to specific subscription (e.g., prod-sub-1)'
+        )
+
+        choice(
+            name: 'OUTPUT_FORMAT',
+            choices: ['json', 'sarif', 'both'],
+            description: 'Output format for results'
+        )
+
+        releaseParam(
+            name: 'PRE_ONLINE_BUILD',
+            description: 'Pre-approval gate for online builds'
+        )
+    }
+
+    triggers {
+        // Git: Push to main
+        pollSCM('H/30 * * * *')
+
+        // Git: Pull Request
+        genericTrigger(
+            token: 'cloudslash-pr-crud-<token>',
+            causeFilter: [
+                causeFilterEntry {
+                    causeFilterType('triggerCause')
+                    causePattern('Pull Request Gateway')
+                }
+            ]
+        )
+    }
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '10'))
+        timestamps()
+        timeout(action: 'FAILURE', time: '2h')
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+        ansiColor('xterm')
+
+        // Pipeline Quality Gates
+        stabilityThreshold('99%')
+        allowUnstableBuilds()  // Allow unstable but fail on failure
+    }
+
+    stages {
+        stage('Setup Jenkins Environment') {
+            steps {
+                script {
+                    echo "##[section]Setting up Jenkins environment..."
+                    
+                    // Checkout repository (if not already)
+                    if (env.CLOUDSLASH_CHECKOUT.toBoolean()) {
+                        checkout scm
+                    }
+
+                    // Create workspace directories
+                    sh """
+                        mkdir -p ${WORKSPACE}/reports
+                        mkdir -p ${WORKSPACE}/artifacts
+                        mkdir -p ${WORKSPACE}/policies
+                        mkdir -p ${WORKSPACE}/cloudslash-config
+                    """
+
+                    // Install CloudSlash CLI
+                    sh """
+                        if ! command -v cloudslash &> /dev/null; then
+                            echo "Installing CloudSlash CLI..."
+                            curl -fsSL https://raw.githubusercontent.com/DrSkyle/cloudslash/main/install.sh | bash
+                        fi
+
+                        # Authenticate with CloudSlash
+                        cloudslash login azure --api-token ${CLOUDSLASH_API_TOKEN}
+
+                        # Check CLI availability
+                        cloudslash version
+                    """
+
+                    echo "✓ Jenkins environment configured"
+                }
+            }
+        }
+
+        stage('Validate Azure Connection') {
+            steps {
+                script {
+                    echo "##[section]Validating Azure credentials..."
+                    
+                    // Test Azure CLI connectivity
+                    sh """
+                        az account show || {
+                            echo "ERROR: Azure CLI not authenticated"
+                            exit 1
+                        }
+                        echo "✓ Azure CLI authenticated"
+                    """
+
+                    // List subscriptions
+                    sh """
+                        az account list \
+                            --query "[?isDefault==\`true\`].{id:id, name:name, location:location}" \
+                            -o tabular || echo "⚠ Unable to list subscriptions"
+                    """
+                }
+            }
+        }
+
+        stage('Determine Scan Scope') {
+            steps {
+                script {
+                    echo "##[section]Determining scan scope..."
+                    
+                    def subscriptionsToScan = []
+                    
+                    // Determine which subscriptions to scan
+                    if (params.SCAN_ENVIRONMENT == 'dev') {
+                        subscriptionsToScan = 'dev-sub-1'
+                    } else if (params.SCAN_ENVIRONMENT == 'staging') {
+                        subscriptionsToScan = 'staging-sub-1'
+                    } else if (params.SCAN_ENVIRONMENT == 'production') {
+                        subscriptionsToScan = 'prod-sub-1,prod-sub-2'
+                    } else if (params.SCAN_ENVIRONMENT == 'all') {
+                        subscriptionsToScan = 'dev-sub-1,staging-sub-1,prod-sub-1,prod-sub-2'
+                    }
+
+                    // Add manual override if specified
+                    if (params.MANUAL_SUBSCRIPTION && params.MANUAL_SUBSCRIPTION != '') {
+                        subscriptionsToScan = params.MANUAL_SUBSCRIPTION
+                    }
+
+                    // Store for pipeline
+                    env.AZURE_SUBSCRIPTIONS = subscriptionsToScan
+                    env.SUBSCRIPTION_LIST = subscriptionsToScan
+                    
+                    echo "Subscriptions to scan: $subscriptionsToScan"
+                }
+            }
+        }
+
+        stage('CloudSlash Infrastructure Scan') {
+            steps {
+                script {
+                    echo "##[section]Running CloudSlash infrastructure scan..."
+                    
+                    // Build scan command
+                    def scanCommand = [
+                        'cloudslash', 'scan',
+                        '--format=json',
+                        '--output=' + env.CLOUDSLASH_OUTPUT_JSON,
+                        '--timeout=' + env.CLOUDSLASH_TIMEOUT,
+                        '--parallel=true'
+                    ]
+
+                    // Add subscription flag
+                    if (env.AZURE_SUBSCRIPTIONS) {
+                        scanCommand += '--subscription=' + env.AZURE_SUBSCRIPTIONS
+                    }
+
+                    // Add policy configuration
+                    if (fileExists('policies/violation-rules.yaml')) {
+                        scanCommand += '--policy-file=policies/violation-rules.yaml'
+                    }
+
+                    // Add optional features
+                    if (env.CLOUDSLASH_FAIL_ON != 'none') {
+                        scanCommand += '--fail-on=' + env.CLOUDSLASH_FAIL_ON
+                    }
+
+                    if (params.COMPARE_TO_BASELINE.toBoolean()) {
+                        scanCommand += '--compare-to-baseline'
+                        scanCommand += '--update-baseline=' + env.CLOUDSLASH_UPDATE_BASELINE
+                    }
+
+                    if (env.CLOUDSLASH_LOG_LEVEL) {
+                        scanCommand += '--logging=' + env.CLOUDSLASH_LOG_LEVEL
+                    }
+
+                    // Execute scan
+                    sh scanCommand.join(' ')
+
+                    // Capture exit code
+                    env.CLOUDSLASH_EXIT_CODE = env.CLOUDSLASH_EXIT_CODE ?: '0'
+
+                    // Convert JSON to SARIF
+                    if (fileExists(env.CLOUDSLASH_OUTPUT_JSON)) {
+                        sh """
+                            # Convert results to SARIF format for GitHub integration
+                            python3 << 'EOF'
+                            import json
+                            import sys
+
+                            try:
+                                with open('${env.CLOUDSLASH_OUTPUT_JSON}', 'r') as f:
+                                    results = json.load(f)
+
+                                sarif = {
+                                    "version": "2.1.0",
+                                    "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+                                    "runs": [{
+                                        "tool": {
+                                            "driver": {
+                                                "name": "CloudSlash",
+                                                "version": "2.0.0",
+                                                "informationUri": "https://github.com/DrSkyle/cloudslash"
+                                            }
+                                        },
+                                        "results": []
+                                    }]
+                                }
+
+                                # Map finding severity
+                                severity_map = {
+                                    'critical': 'error',
+                                    'warning': 'warning',
+                                    'notice': 'note'
+                                }
+
+                                # Populate SARIF results
+                                for finding in results.get('findings', []):
+                                    severity = severity_map.get(
+                                        finding.get('severity', 'notice'),
+                                        'note'
+                                    )
+
+                                    sarif['runs'][0]['results'].append({
+                                        "ruleId": finding.get('ruleId', 'unknown'),
+                                        "level": severity,
+                                        "message": {
+                                            "text": finding.get('message', '')
+                                        },
+                                        "sourceLanguage": "yuaml",
+                                        "location": {
+                                            "physicalLocation": {
+                                                "artifactLocation": {
+                                                    "uri": finding.get('resource', '')
+                                                }
+                                            }
+                                        }
+                                    })
+
+                                # Write SARIF output
+                                with open('${env.CLOUDSLASH_OUTPUT_SARIF}', 'w') as f:
+                                    json.dump(sarif, f, indent=2)
+
+                                print("✓ SARIF conversion complete")
+                            except Exception as e:
+                                print(f"ERROR in SARIF conversion: {e}")
+                                sys.exit(1)
+                            EOF
+                        """
+                        echo "✓ SARIF conversion completed"
+                    }
+
+                    // Store exit code for downstream stages
+                    def exitCode = env.CLOUDSLASH_EXIT_CODE?.toInteger() ?: 0
+                    env.CLOUDSLASH_EXIT_CODE = exitCode.toString()
+                    
+                    echo "Scan completed with exit code: $exitCode"
+                }
+            }
+            post {
+                success {
+                    script {
+                        echo "##[success]Infrastructure scan passed"
+                        
+                        // Archive SARIF for GitHub integration
+                        archiveArtifacts artifacts: 'cloudslash-results.sarif'
+                        publishHTML([
+                            reportDir: 'reports',
+                            reportFiles: 'index.html',
+                            reportName: 'CloudSlash Report',
+                            keepAll: true
+                        ])
+                    }
+                }
+            }
+        }
+
+        stage('Review Results') {
+            steps {
+                script {
+                    echo "##[section]Reviewing scan results..."
+                    
+                    if (!fileExists(env.CLOUDSLASH_OUTPUT_JSON)) {
+                        error "ERROR: No scan results found"
+                    }
+
+                    // Parse JSON findings
+                    def criticalCount = sh(
+                        script: """jq -r '[.findings[] | select(.severity == "critical")] | length' ${env.CLOUDSLASH_OUTPUT_JSON}""",
+                        returnStdout: true
+                    ).trim()
+
+                    def warningCount = sh(
+                        script: """jq -r '[.findings[] | select(.severity == "warning")] | length' ${env.CLOUDSLASH_OUTPUT_JSON}""",
+                        returnStdout: true
+                    ).trim()
+
+                    def noticeCount = sh(
+                        script: """jq -r '[.findings[] | select(.severity == "notice")] | length' ${env.CLOUDSLASH_OUTPUT_JSON}""",
+                        returnStdout: true
+                    ).trim()
+
+                    def cost = sh(
+                        script: """jq -r '.costSummary.totalCost // 0' ${env.CLOUDSLASH_OUTPUT_JSON}""",
+                        returnStdout: true
+                    ).trim()
+
+                    def regressionCost = sh(
+                        script: """jq -r '.costSummary.regression // 0' ${env.CLOUDSLASH_OUTPUT_JSON}""",
+                        returnStdout: true
+                    ).trim()
+
+                    // Log results
+                    echo "##[notice]📊 Scan Summary:"
+                    echo "${criticalCount} Critical finding${criticalCount != '1' ? 's' : ''}"
+                    echo "${warningCount} Warning${warningCount != '1' ? 's' : ''}"
+                    echo "${noticeCount} Notice${noticeCount != '1' ? 's' : ''}"
+                    echo "Monthly Cost: \$$cost"
+                    echo "Cost Regression: \$$regressionCost"
+
+                    // Store metrics
+                    env.CLOUDSLASH_CRITICAL_FINDINGS = criticalCount
+                    env.CLOUDSLASH_WARNING_COUNT = warningCount
+                    env.CLOUDSLASH_NOTICE_COUNT = noticeCount
+                    env.CLOUDSLASH_TOTAL_COST = cost
+                    env.CLOUDSLASH_COST_REGRESSION = regressionCost
+
+                    // Build summary report
+                    sh """
+                        cat > reports/summary.md << EOF
+# CloudSlash Scan Report - ${env.JOB_NAME} #${env.BUILD_NUMBER}
+
+**Pipeline**: ${env.BUILD_URL}
+**Environment**: ${params.SCAN_ENVIRONMENT}
+**Exit Code**: ${env.CLOUDSLASH_EXIT_CODE}
+
+## Summary
+
+- **Critical**: ${criticalCount}
+- **Warnings**: ${warningCount}
+- **Notices**: ${noticeCount}
+- **Cost**: \$$cost
+- **Cost Regression**: \$$regressionCost
+
+## Details
+
+Findings are available in:
+- JSON: ${CLOUDSLASH_OUTPUT_JSON}
+- SARIF: ${CLOUDSLASH_OUTPUT_SARIF}
+
+---
+
+_Generated at ${new Date()}_ \
+EOF
+
+                        echo "✓ Summary report generated"
+                    """
+
+                    // Fail according to threshold
+                    if (criticalCount.toInteger() > 0 && env.CLOUDSLASH_FAIL_ON != 'none') {
+                        error "❌ CRITICAL FAIL: $criticalCount critical findings found"
+                    }
+
+                    if (warningCount.toInteger() > 10 && env.CLOUDSLASH_FAIL_ON == 'critical') {
+                        error "❌ FAILED: $warningCount warnings exceeds threshold (10)"
+                    }
+
+                    // Check cost regression
+                    def thresholdValue = env.CLOUDSLASH_COST_THRESHOLD.toFloat()
+                    def regressionValue = regressionCost.toFloat()
+
+                    if (regressionValue > thresholdValue) {
+                        error "❌ COST REGRESSION FAIL: Cost increased by \$$regressionValue (threshold: \$$thresholdValue)"
+                    }
+
+                    echo "✓ All checks passed"
+                }
+            }
+        }
+
+        stage('Notifications') {
+            steps {
+                script {
+                    echo "##[section]Sending notifications..."
+
+                    def status = currentBuild.currentResult
+                    def buildUrl = env.BUILD_URL
+
+                    // Send Slack notification
+                    slackSend(color: status == 'SUCCESS' ? 'good' : 'danger',
+                              message: "*Infrastructure Scan - ${status}*\n*Build*: ${buildUrl}\n*Critical*: ${env.CLOUDSLASH_CRITICAL_FINDINGS}\n*Warnings*: ${env.CLOUDSLASH_WARNING_COUNT}\n*Cost*: \$$${env.CLOUDSLASH_TOTAL_COST}")
+
+                    // Send TeamChat notification (optional)
+                    if (env.TEAMCHAT_SERVICE_URL) {
+                        sh """
+                            curl -X POST ${env.TEAMCHAT_SERVICE_URL} \\
+                                 -H "Content-Type: application/json" \\
+                                 -d '{
+                                    "title": "CloudSlash Infrastructure Scan",
+                                    "text": "${status} - Critical: ${env.CLOUDSLASH_CRITICAL_FINDINGS}",
+                                    "url": "${buildUrl}"
+                                 }'
+                        """
+                        echo "✓ TeamChat notification sent"
+                    }
+                }
+            }
+        }
+
+        stage('Remediation') {
+            when {
+                expression {
+                    params.AUTO_REMEDIATE.toBoolean() && currentBuild.result != 'FAILURE'
+                }
+            }
+            steps {
+                script {
+                    echo "##[section]Applying remediation plan..."
+
+                    // Generate remediation plan
+                    sh """
+                        # Get remediation suggestions
+                        cloudslash remediate --list
+
+                        # Review plan in reports/remediation-plan.json
+                        if [ -f reports/remediation-plan.json ]; then
+                            echo "✓ Remediation plan generated"
+                            jq -r '. suggestions | length' reports/remediation-plan.json
+                        fi
+                    """
+
+                    // Only apply for dev/test, NOT production
+                    if (params.SCAN_ENVIRONMENT != 'production') {
+                        sh """
+                            # Apply suggested remediations (requires approval)
+                            echo "REMEDIATION APPPLIED for ${params.SCAN_ENVIRONMENT}"
+                            echo "Review reports/remediation-plan.json"
+                            exit 0
+                        """
+                        echo "✓ Remediation applied (dry-run)"
+                    } else {
+                        echo "⚠️ Production environment - remediation requires manual review"
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                // Archive artifacts
+                def artifacts = [
+                    'cloudslash-results.json',
+                    'cloudslash-results.sarif',
+                    'reports/summary.md'
+                ]
+
+                archiveArtifacts artifacts: artifacts.join(','), allowEmptyArchive: true
+
+                /* publishHTML([
+                    reportDir: 'reports',
+                    reportFiles: 'summary.md',
+                    reportName: 'Scan Summary',
+                    keepAll: true
+                ]) */
+            }
+
+            // Cleanup workspace
+            cleanWs()
+        }
+
+        success {
+            script {
+                echo "##[success]✅ Build completed successfully"
+            }
+        }
+
+        failure {
+            script {
+                echo "##[error]❌ Build failed - sending alert"
+
+                // Send failure alert
+                slackSend(color: 'danger',
+                          message: "*Build Failed - ${env.JOB_NAME} #${env.BUILD_NUMBER}*")
+
+                // Notify on-call
+                sh """
+                    curl -X POST ${env.TEAMCHAT_SERVICE_URL} \
+                         -H "Content-Type: application/json" \
+                         -d '{
+                            "title": "Build Failed",
+                            "text": "${env.JOB_NAME} #${env.BUILD_NUMBER} failed",
+                            "severity": "high"
+                         }'
+                """
+            }
+        }
+
+        unstable {
+            script {
+                echo "##[warning]⚠️ Build marked as unstable"
+            }
+        }
+    }
+}

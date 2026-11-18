@@ -1,0 +1,173 @@
+# CloudSlash Cost Guard - PR Cost Regression Detection
+# 
+# This workflow runs on every PR to detect cost regressions before they merge.
+# It compares infrastructure costs between the PR branch and the target branch.
+#
+# Features:
+# - Compares costs between PR and base branch
+# - Posts cost summary as PR comment
+# - Blocks merge on cost regression (> $100 OR > 10% increase)
+# - Supports multi-account scanning
+#
+# Required secrets:
+# - CLOUDSLASH_API_KEY: Your CloudSlash API key
+# - AWS_ROLE_DEV: IAM role ARN for dev account (optional)
+# - AWS_ROLE_STAGING: IAM role ARN for staging account (optional)
+
+name: CloudSlash Cost Guard
+
+on:
+  pull_request:
+    branches: [main, master, develop]
+    types: [opened, synchronize, reopened]
+
+env:
+  # CloudSlash configuration
+  CLOUDSLASH_VERSION: "v1.0.0"
+  # Cost regression thresholds (override in repo settings if needed)
+  COST_THRESHOLD_AMOUNT: "100"    # USD
+  COST_THRESHOLD_PERCENT: "10"    # Percentage
+
+jobs:
+  cost-scan:
+    name: Scan Infrastructure Costs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write  # Required to post comments
+      id-token: write         # Required for AWS OIDC
+    
+    strategy:
+      matrix:
+        environment: [dev]  # Add 'staging', 'prod' for multi-account
+      fail-fast: false      # Scan all envs even if one fails
+    
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Need full history for comparison
+      
+      # Install CloudSlash CLI
+      - name: Install CloudSlash
+        run: |
+          curl -sSL "https://github.com/DrSkyle/cloudslash/releases/download/${{ env.CLOUDSLASH_VERSION }}/cloudslash-linux-amd64.tar.gz" | tar -xz
+          sudo mv cloudslash /usr/local/bin/
+          cloudslash version
+      
+      # Configure AWS credentials (example with OIDC)
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets[format('AWS_ROLE_{0}', matrix.environment)] }}
+          aws-region: us-east-1
+      
+      # Run cost scan comparing PR to base
+      - name: Scan infrastructure costs
+        id: cloudslash
+        run: |
+          # Run scan with cost comparison
+          cloudslash scan \
+            --config .cloudslash/config.yaml \
+            --environment ${{ matrix.environment }} \
+            --compare-to ${{ github.event.pull_request.base.sha }} \
+            --output-format json \
+            --output-file cloudslash-results.json \
+            --fail-on-regression \
+            --threshold-amount ${{ env.COST_THRESHOLD_AMOUNT }} \
+            --threshold-percent ${{ env.COST_THRESHOLD_PERCENT }} \
+            --sync-to-saas \
+            --artifact-path cloudslash-report.csv
+        continue-on-error: true  # We want to report results even on failure
+        env:
+          CLOUDSLASH_API_KEY: ${{ secrets.CLOUDSLASH_API_KEY }}
+      
+      # Upload artifacts
+      - name: Upload CloudSlash report
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudslash-report-${{ matrix.environment }}
+          path: |
+            cloudslash-results.json
+            cloudslash-report.csv
+          retention-days: 30
+      
+      # Post PR comment with results
+      - name: Comment on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const results = JSON.parse(fs.readFileSync('cloudslash-results.json', 'utf8'));
+            
+            const exitCode = ${{ steps.cloudslash.outcome == 'success' ? 0 : 1 }};
+            const exitCodes = {
+              0: { emoji: '✅', label: 'No Regression', color: 'success' },
+              1: { emoji: '⚠️', label: 'Cost Regression', color: 'warning' },
+              2: { emoji: '❌', label: 'Scan Error', color: 'danger' },
+              3: { emoji: '🔍', label: 'Drift Detected', color: 'attention' },
+              4: { emoji: '⚡', label: 'Partial Data', color: 'attention' }
+            };
+            
+            const status = exitCodes[exitCode] || { emoji: '❓', label: 'Unknown', color: 'default' };
+            
+            const summary = results.summary || {};
+            const currentCost = summary.currentCost || 0;
+            const baselineCost = summary.baselineCost || 0;
+            const delta = summary.delta || 0;
+            const percentChange = summary.percentChange || 0;
+            
+            const body = `## ${status.emoji} CloudSlash Cost Guard (${{ matrix.environment }})
+            
+            | Metric | Value |
+            |--------|-------|
+            | **Baseline Cost** | $${baselineCost.toFixed(2)}/day |
+            | **Current Cost** | $${currentCost.toFixed(2)}/day |
+            | **Delta** | ${delta >= 0 ? '+' : ''}$${delta.toFixed(2)}/day (${percentChange.toFixed(1)}%) |
+            | **Status** | **${status.label}** |
+            
+            ${exitCode === 1 ? '> ⚠️ **Cost regression detected!** This PR would increase infrastructure costs by more than the threshold ($${{ env.COST_THRESHOLD_AMOUNT }} or ${{ env.COST_THRESHOLD_PERCENT }}%).\n\n> **Action Required:** Review cost changes before merging.' : ''}
+            
+            <details>
+            <summary>📊 Detailed Breakdown</summary>
+            
+            ### Top Cost Changes
+            
+            | Resource | Baseline | Current | Delta |
+            |----------|----------|---------|-------|
+            ${(results.topChanges || []).map(c => `| ${c.name} | $${c.baseline.toFixed(2)} | $${c.current.toFixed(2)} | ${c.delta >= 0 ? '+' : ''}$${c.delta.toFixed(2)} |`).join('\n')}
+            
+            ### Resource Count
+            
+            - Baseline: ${summary.baselineCount || 0} resources
+            - Current: ${summary.currentCount || 0} resources
+            - Delta: ${(summary.currentCount || 0) - (summary.baselineCount || 0)} resources
+            
+            </details>
+            
+            ---
+            *Generated by [CloudSlash](https://cloudslash.io) Cost Guard* |
+            *Environment: ${{ matrix.environment }}* |
+            *Commit: ${{ github.event.pull_request.head.sha }}*;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+      
+      # Fail the job if cost regression detected
+      - name: Check for cost regression
+        if: steps.cloudslash.outcome == 'failure'
+        run: |
+          echo "❌ Cost regression detected! Review the PR comment for details."
+          exit 1
+      
+      # Add annotations for inline feedback
+      - name: Add PR annotations
+        if: always()
+        run: |
+          # Parse results and add annotations for expensive resources
+          echo "::notice::CloudSlash scan completed for ${{ matrix.environment }} environment"
+          echo "::notice::View full report in PR comment and artifacts"

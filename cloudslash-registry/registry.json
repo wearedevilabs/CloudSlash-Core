@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "cost-guardrails",
+      "type": "policy",
+      "version": "1.0.0",
+      "author": "DrSkyle",
+      "description": "Cost governance rules -- block high-spend resources without justification, warn on moderate spend",
+      "tags": ["cost", "governance", "finops"],
+      "path": "policies/cost-guardrails"
+    },
+    {
+      "name": "soc2-compliance",
+      "type": "policy",
+      "version": "1.0.0",
+      "author": "DrSkyle",
+      "description": "SOC2 compliance rules -- require owner tags, block public S3, flag unrestricted security groups",
+      "tags": ["security", "compliance", "soc2", "aws"],
+      "path": "policies/soc2-compliance"
+    },
+    {
+      "name": "aws-modernization",
+      "type": "policy",
+      "version": "1.0.0",
+      "author": "DrSkyle",
+      "description": "Flag previous-generation AWS resources eligible for modernization (t2, m4, gp2)",
+      "tags": ["aws", "modernization", "optimization"],
+      "path": "policies/aws-modernization"
+    },
+    {
+      "name": "dev-cleanup",
+      "type": "policy",
+      "version": "1.0.0",
+      "author": "DrSkyle",
+      "description": "Aggressive waste detection for development and staging environments",
+      "tags": ["dev", "staging", "cleanup", "cost"],
+      "path": "policies/dev-cleanup"
+    }
+  ]
+}

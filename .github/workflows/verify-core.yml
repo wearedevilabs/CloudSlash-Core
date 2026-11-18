@@ -1,0 +1,43 @@
+name: Verify core and provider plugins
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - cloudslash
+          - cloudslash/sdk
+          - plugins/cloudslash-plugin-aws
+          - plugins/cloudslash-plugin-azure
+          - plugins/cloudslash-plugin-gcp
+          - plugins/cloudslash-plugin-k8s
+          - plugins/cloudslash-plugin-Linode
+          - plugins/cloudslash-plugin-postgres
+          - plugins/cloudslash-plugin-script
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: |
+            ${{ matrix.module }}/go.sum
+            cloudslash/sdk/go.sum
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libseccomp-dev
+      - name: Test
+        working-directory: ${{ matrix.module }}
+        run: go test ./... -count=1
+      - name: Build
+        working-directory: ${{ matrix.module }}
+        run: go build ./...

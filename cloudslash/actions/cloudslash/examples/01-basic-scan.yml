@@ -1,0 +1,23 @@
+name: Example 1 - Basic Cost Scan
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  fundamental-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Run CloudSlash Scan
+        uses: cloudslash/action@v1
+        with:
+          environment: 'production'
+
+      - name: Download results
+        uses: actions/download-artifact@v4
+        with:
+          name: cloudslash-scan-results-${{ github.sha }}

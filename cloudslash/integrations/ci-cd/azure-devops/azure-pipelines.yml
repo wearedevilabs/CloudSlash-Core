@@ -1,0 +1,360 @@
+# azure-pipelines.yml
+
+# ----------------------------------------------------------------------
+# Version: 1.0.0
+# Author: CloudSlash Contributors
+# License: Apache-2.0
+# Description: Production-ready CloudSlash integration for Azure DevOps
+# ----------------------------------------------------------------------
+
+# Pipeline settings
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+      - feature/*
+  paths:
+    include:
+      - infrastructure*
+      - k8s/*
+      - terraform/**/*
+    exclude:
+      - docs/**/*
+      - .circleci/**/*
+      - .github/**
+      - tests/**/*
+      - examples/**/*
+  pull_requests:
+    target:
+      branches:
+        - main
+
+pr:
+  branches:
+    include:
+      - main
+      - develop
+
+name: $(Date:yyyyMMdd)-$(Rev:.r)
+
+variables:
+  # ----------------------------------------------------------------------
+  # Cloud subscriptions
+  # ----------------------------------------------------------------------
+  subscription.dev: 'your-dev-subscription-id'
+  subscription.test: 'your-test-subscription-id'
+  subscription.prod: 'your-prod-subscription-id'
+
+  # ----------------------------------------------------------------------
+  # Azure DevOps Project
+  # ----------------------------------------------------------------------
+  azure.subscriptions: '["$(subscription.dev)", "$(subscription.test)", "$(subscription.prod)"]'
+  azure.service-connection: 'CloudSlash-ServiceConnection'  # VS Azure Service Connection
+  azure.tenant-id: 'your-tenant-id'
+
+  # ----------------------------------------------------------------------
+  # CloudSlash configuration
+  # ----------------------------------------------------------------------
+  cloudslash.config-path: ''
+  cloudslash.checkout: 'true'
+
+  # ----------------------------------------------------------------------
+  # Output formats
+  # ----------------------------------------------------------------------
+  cloudslash.formats: '["json", "sarif"]'
+
+  # ----------------------------------------------------------------------
+  # Security & Policy
+  # ----------------------------------------------------------------------
+  cloudslash.fail-on: 'warning'  # none, warning, critical
+
+  # ----------------------------------------------------------------------
+  # Cost monitoring
+  # ----------------------------------------------------------------------
+  cloudslash.cost-threshold: '100.0'
+
+  # ----------------------------------------------------------------------
+  # Drift detection
+  # ----------------------------------------------------------------------
+  cloudslash.compare-to-baseline: 'true'
+  cloudslash.update-baseline: 'false'
+
+  # ----------------------------------------------------------------------
+  # Waste detection
+  # ----------------------------------------------------------------------
+  cloudslash.waste-scan: 'false'
+
+  # ----------------------------------------------------------------------
+  # Parallel scanning
+  # ----------------------------------------------------------------------
+  cloudslash.parallel: 'true'
+
+  # ----------------------------------------------------------------------
+  # Timeout
+  # ----------------------------------------------------------------------
+  cloudslash.timeout: '15m'
+
+  # ----------------------------------------------------------------------
+  # Output paths
+  # ----------------------------------------------------------------------
+  azure.cloudslash.results: '$(Agent.TempDirectory)/cloudslash-results.json'
+  azure.cloudslash.sarif: '$(Agent.TempDirectory)/cloudslash-results.sarif'
+
+# ----------------------------------------------------------------------
+# Stages
+# ----------------------------------------------------------------------
+stages:
+  # ----------------------------------------------------------------------
+  # Stage 1: Validate Connection
+  # ----------------------------------------------------------------------
+  - stage: ValidateConnection
+    displayName: 'Validate Azure Service Connection'
+    jobs:
+      - job: ValidateAzure
+        displayName: 'Validate Azure Credentials'
+        timeoutInMinutes: 5
+        workspace:
+          clean: all
+        steps:
+          # Install Azure CLI (if not already available)
+          - bash: |
+              if ! command -v az &> /dev/null; then
+                echo "Installing Azure CLI..."
+                curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+              fi
+              az version
+              echo "✓ Azure CLI installed"
+
+          # Authenticate with Azure
+          - task: AzurePowerShell@5
+            displayName: 'Authenticate Azure CLI'
+            inputs:
+              azureSubscription: $(azure.service-connection)
+              azurePowerShellVersion: LatestVersion
+              ScriptType: InlineScript
+              Inline: |
+                # Verify authentication
+                $account = az account show
+                if (-not $account) {
+                  Write-Error "Azure CLI not authenticated"
+                  exit 1
+                }
+                Write-Host "✓ Azure CLI authenticated"
+                Write-Host $account | ConvertTo-Json
+
+          # Install CloudSlash CLI
+          - bash: |
+              echo "Installing CloudSlash CLI..."
+              curl -fsSL https://raw.githubusercontent.com/DrSkyle/cloudslash/main/install.sh | bash
+              cloudslash version
+              echo "✓ CloudSlash CLI installed"
+
+  # ----------------------------------------------------------------------
+  # Stage 2: CloudSlash Infrastructure Scan
+  # ----------------------------------------------------------------------
+  - stage: CloudSlashScan
+    displayName: 'CloudSlash Infrastructure Scan'
+    dependsOn: ValidateConnection
+    condition: succeeded()
+
+    jobs:
+      # Job 1: Dev Environment
+      - deployment: DeployDev
+        displayName: 'Dev Environment Scan'
+        environment: dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  clean: true
+                  displayName: 'Checkout Repository'
+
+                - powershell: |
+                    # Install CloudSlash CLI
+                    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+                    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/DrSkyle/cloudslash/main/install.ps1" -OutFile "./install-cloudslash.ps1"
+                    Set-ExecutionPolicy -ExecutionPolicy ByPass -Scope Process -Force
+                    .\install-cloudslash.ps1
+                    Get-ChildItem ".\cloudslash" | Select-Object Name, Version
+                  displayName: 'Install CloudSlash via PowerShell'
+
+                - bash: |
+                    # Run CloudSlash scan for dev
+                    SCAN_CMD="cloudslash scan --format=json --output $($hooks.appDirectory)/cloudslash-results.json"
+                    SCAN_CMD="$SCAN_CMD --subscription $(subscription.dev)"
+                    SCAN_CMD="$SCAN_CMD --timeout 10m"
+                    SCAN_CMD="$SCAN_CMD --fail-on warning"
+                    SCAN_CMD="$SCAN_CMD --compare-to-baseline"
+                    SCAN_CMD="$SCAN_CMD --parallel"
+                    
+                    echo "Running: $SCAN_CMD"
+                    eval $SCAN_CMD
+                  displayName: 'Run CloudSlash Scan'
+                  continueOnError: true
+                  timeoutInMinutes: 10
+                displayName: 'Deploy Dev Environment'
+
+      # Job 2: Test Environment
+      - deployment: DeployTest
+        displayName: 'Test Environment Scan'
+        environment: test
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - bash: |
+                    echo "Running CloudSlash scan for test"
+                    cloudslash scan \
+                      --subscription $(subscription.test) \
+                      --format=json \
+                      --output cloudslash-results.json \
+                      --timeout 15m \
+                      --fail-on warning \
+                      --compare-to-baseline
+                displayName: 'Deploy Test Environment'
+
+      # Job 3: Production Environment
+      - deployment: DeployProd
+        displayName: 'Production Environment Scan'
+        environment: production
+        timeoutInMinutes: 30
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - bash: |
+                    # Production scan - stricter standards
+                    cloudslash scan \
+                      --subscription $(subscription.prod) \
+                      --format=json \
+                      --output cloudslash-results.json \
+                      --timeout 25m \
+                      --fail-on critical \
+                      --cost-threshold 500.0 \
+                      --compare-to-baseline \
+                      --parallel
+                  displayName: 'Deploy Production Environment'
+                  continueOnError: false
+                displayName: 'Deploy Production Environment'
+
+              # Production approval gates
+              postDeployAppr:
+                deploy:
+                  - task: ManualValidation@0
+                    inputs:
+                      instructions: 'Production scan complete. Review critical findings before approval.'
+                      onTimeout: 'continue'
+                    displayName: 'Critical Findings Approval'
+
+              completeDeployAppr:
+                deploy:
+                  # Final verification
+                  - bash: |
+                      echo "Production deployment verified"
+                      echo "Critical findings: $(CRITICAL_FINDINGS)"
+                      echo "Warnings: $(WARNING_COUNT)"
+                    displayName: 'Final Verification'
+
+  # ----------------------------------------------------------------------
+  # Stage 3: Cost Monitoring
+  # ----------------------------------------------------------------------
+  - stage: CostMonitoring
+    displayName: 'Cost Monitoring'
+    dependsOn: CloudSlashScan
+    condition: succeededOrFailed()
+
+    jobs:
+      - job: CostAnalysis
+        displayName: 'Cost Analysis'
+        timeoutInMinutes: 10
+        steps:
+          - bash: |
+              # Check cloudslash results for cost regression
+              if [ -f "${azure.cloudslash.results}" ]; then
+                CRITICAL_COUNT=$(jq -r '[.findings[] | select(.severity == "critical")] | length' "${azure.cloudslash.results}")
+                WARNINGS_COUNT=$(jq -r '[.findings[] | select(.severity == "warning")] | length' "${azure.cloudslash.results}")
+                TOTAL_COST=$(jq -r '.costSummary.totalCost // 0' "${azure.cloudslash.results}")
+                REGRESSION=$(jq -r '.costSummary.regression // 0' "${azure.cloudslash.results}")
+
+                echo "Current Cost: \$$TOTAL_COST"
+                echo "Cost Regression: \$$REGRESSION"
+
+                if (( $(echo "$REGRESSION > $(cloudslash.cost-threshold)" | bc -l) )); then
+                  echo "❌ COST REGRESSION WARNING: Cost increased by \$$REGRESSION"
+                  exit 1
+                fi
+              else
+                echo "⚠️ No scan results found"
+              fi
+            displayName: 'Analyze Cost Regression'
+            continueOnError: true
+
+  # ----------------------------------------------------------------------
+  # Stage 4: Notifications
+  # ----------------------------------------------------------------------
+  - stage: Notifications
+    displayName: 'Notifications'
+    dependsOn: CloudSlashScan
+    condition: succeededOrFailed()
+
+    jobs:
+      - job: SendNotifications
+        displayName: 'Send Notifications'
+        timeoutInMinutes: 5
+        steps:
+          - task: PowerShell@2
+            displayName: 'Send Slack Notification'
+            inputs:
+              targetType: 'inlineScript'
+              azurePowerShellVersion: 'LatestVersion'
+              pwsh: true
+              script: |
+                $resultsFile = "${azure.cloudslash.results}"
+
+                if (Test-Path $resultsFile) {
+                  $critical = (Get-Content $resultsFile | ConvertFrom-Json).findings | Where-Object { $_.severity -eq "critical" } | Measure-Object | Select-Object -ExpandProperty Count
+                  $warning = (Get-Content $resultsFile | ConvertFrom-Json).findings | Where-Object { $_.severity -eq "warning" } | Measure-Object | Select-Object -ExpandProperty Count
+                  $cost = (Get-Content $resultsFile | ConvertFrom-Json).costSummary.totalCost
+
+                  # Build notification
+                  $status = $LASTEXITCODE
+                  $notification = @{
+                      STATUS = if ($status -eq 0) { "SUCCESS" } else { "FAILED" }
+                      CRITICAL = $critical
+                      WARNING = $warning
+                      COST = $cost
+                      SUBMISSION_TIME = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+                  }
+
+                  # Send to Slack
+                  $slackWebhook = "${env:SLACK_WEBHOOK_URL}"
+                  $payload = @{
+                      text = "Infrastructure Scan Notification"
+                      attachments = @(@{
+                          color = if ($notification.STATUS -eq "SUCCESS") { "good" } else { "danger" }
+                          title = "CloudSlash Infrastructure Scan"
+                          fields = @(
+                              @{ title = "Status"; value = $notification.STATUS; short = $true }
+                              @{ title = "Critical Issues"; value = $notification.CRITICAL; short = $true }
+                              @{ title = "Warnings"; value = $notification.WARNING; short = $true }
+                              @{ title = "Monthly Cost"; value = "\$$($notification.COST)"; short = $true }
+                          )
+                      })
+                  } | ConvertTo-Json -Depth 5
+
+                  if ($slackWebhook) {
+                    Invoke-RestMethod -Method Post -Uri $slackWebhook -Body $payload -ContentType "application/json"
+                    Write-Host "✓ Slack notification sent"
+                  }
+                }
+
+                if ($binding.environment -eq "production" -and (Test-Path $resultsFile)) {
+                  $critical = (Get-Content $resultsFile | ConvertFrom-Json).findings | Where-Object { $_.severity -eq "critical" } | Measure-Object | Select-Object -ExpandProperty Count
+
+                  if ($critical -gt 0) {
+                    Write-Host "##[error]Production deployment blocked: $critical critical findings"
+                    Exit 1
+                  }
+                }

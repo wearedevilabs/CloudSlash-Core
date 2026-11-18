@@ -1,0 +1,64 @@
+# CloudSlash Quickstart Configuration
+# Comprehensive configuration for multi-cloud scanning, heuristics, and alerts
+
+# Policy definitions
+policy:
+  fail_on: "high"
+  allowed_regions:
+    - "us-east-1"
+    - "us-west-2"
+    - "eu-west-1"
+  cost_threshold_monthly: 5000.00
+  ignore_resources:
+    - "crn:devi:aws:*:*:*:prod-critical-*"
+
+# Risk thresholds and scoring
+risk:
+  blast_radius_limit: 10
+  require_quarantine_confirmation: true
+  min_reversibility_score: 0.8
+
+# Heuristic scanners
+heuristics:
+  unattached_ebs: true
+  idle_rds_days: 7
+  oversized_compute: true
+  unattached_elastic_ips: true
+  abandoned_snapshots_days: 30
+
+# Parallelism and rate limiting
+parallel:
+  enabled: true
+  max_concurrency: 8
+  provider_limits:
+    aws:
+      rate: 20.0
+      burst: 40
+    gcp:
+      rate: 15.0
+      burst: 30
+    azure:
+      rate: 15.0
+      burst: 30
+  retry_attempts: 3
+  retry_backoff:
+    - "1s"
+    - "2s"
+    - "5s"
+
+# Required tagging compliance (comma-separated key:value patterns)
+required_tags: "Environment,Owner,CostCenter"
+
+# Pricing calibrator
+pricing:
+  edp_discount: 0.12
+
+# Alert notifications
+slack:
+  webhook: "${SLACK_WEBHOOK_URL}"
+  channel: "#finops-alerts"
+
+# AI Copilot configuration
+ai:
+  provider: "claude"
+  model: "claude-3-5-sonnet"

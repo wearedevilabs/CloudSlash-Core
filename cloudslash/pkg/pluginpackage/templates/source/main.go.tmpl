@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"[[.Module]]/source"
+	v3 "github.com/DrSkyle/cloudslash-plugin-sdk/shared/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "--manifest" {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"plugin_name": source.PluginName, "version": source.Version, "capabilities": []string{source.CapabilityName}, "v3_capabilities": map[string]any{source.CapabilityName: source.Capability()}})
+	}
+	key, err := hex.DecodeString(os.Getenv("HORIZON_PUBLIC_KEY"))
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return fmt.Errorf("HORIZON_PUBLIC_KEY must contain a 32-byte Ed25519 public key in hex")
+	}
+	cert, err := tls.LoadX509KeyPair(os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE"))
+	if err != nil {
+		return fmt.Errorf("TLS certificate and key are required")
+	}
+	address := os.Getenv("LISTEN_ADDR")
+	if address == "" {
+		address = "127.0.0.1:8443"
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return fmt.Errorf("cannot listen on configured address")
+	}
+	defer listener.Close()
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}})), grpc.MaxRecvMsgSize(64<<10), grpc.MaxSendMsgSize(64<<10), grpc.MaxConcurrentStreams(4))
+	v3.RegisterSource(server, source.New(), ed25519.PublicKey(key), source.PluginName)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		done := make(chan struct{})
+		go func() { server.GracefulStop(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			server.Stop()
+		}
+	}()
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"listening": listener.Addr().String()}); err != nil {
+		return err
+	}
+	return server.Serve(listener)
+}

@@ -1,0 +1,294 @@
+# .circleci/config.yml
+
+# ----------------------------------------------------------------------
+# Version: 1.0.0
+# Author: CloudSlash Contributors
+# License: Apache-2.0
+# Description: Production-ready CloudSlash integration for CircleCI
+# ----------------------------------------------------------------------
+
+version: 2.1
+
+# ----------------------------------------------------------------------
+# Orbs (Reusable CloudSlash Integration)
+# ----------------------------------------------------------------------
+orbs:
+  cloudslash: cloudslash/cloudslash@2.2.0
+  aws-cli: circleci/aws-cli@4.1.3
+  azure-cli: circleci/azure-cli@1.5.0
+
+# ----------------------------------------------------------------------
+# Parameters
+# ----------------------------------------------------------------------
+parameters:
+  scan-subscriptions:
+    description: "Comma-separated list of Azure subscriptions"
+    type: string
+    default: "$(AZURE_SUBSCRIPTIONS)"
+
+  fail-on:
+    description: "Fail on findings severity: none, warning, critical"
+    type: string
+    default: "warning"
+
+  timeout:
+    description: "Maximum scan duration"
+    type: string
+    default: "15m"
+
+  compare-to-baseline:
+    description: "Compare current state to baseline"
+    type: boolean
+    default: true
+
+  cost-threshold:
+    description: "Fail if cost increases by more than this amount"
+    type: float
+    default: 100.0
+
+  output-format:
+    description: "Output format for CloudSlash results"
+    type: string
+    default: "json"
+
+# ----------------------------------------------------------------------
+# Executors
+# ----------------------------------------------------------------------
+executors:
+  cloudslash-agent:
+    resource_class: medium
+    docker:
+      - image: cimg/base:stable
+    environment:
+      CLOUDSLASH_HOME: /home/circleci/cloudslash
+      CLOUDSLASH_CONFIG: /home/circleci/.cloudslash
+
+# ----------------------------------------------------------------------
+# Jobs
+# ----------------------------------------------------------------------
+jobs:
+  install-cloudslash:
+    description: |
+      Install CloudSlash CLI and authenticate with cloud providers
+    executor: cloudslash-agent
+    steps:
+      - checkout
+      - run:
+          name: "Install CloudSlash CLI"
+          command: |
+            # Install CloudSlash CLI
+            curl -fsSL https://raw.githubusercontent.com/DrSkyle/cloudslash/main/install.sh | bash
+
+            # Configure CloudSlash
+            cloudsacctls config set --api-token "${CLOUDSLASH_API_TOKEN}"
+            cloudsacctls config set --subscription "${AZURE_SUBSCRIPTIONS}"
+
+            # Verify installation
+            cloudsacctls version
+            echo "✓ CloudSlash CLI installed"
+
+  scan-azure:
+    description: |
+      Run CloudSlash infrastructure scan for Azure
+    executor: cloudslash-agent
+    steps:
+      - checkout
+
+      - run:
+          name: "Set up CloudSlash"
+          command: |
+            # Install CloudSlash if not present
+            if ! command -v cloudsacctls &> /dev/null; then
+              curl -fsSL https://raw.githubusercontent.com/DrSkyle/cloudslash/main/install.sh | bash
+            fi
+
+            # Authenticate
+            export CLOUDSLASH_TOKEN="${CLOUDSLASH_API_TOKEN}"
+            export AZURE_SUBSCRIPTIONS_JSON=$(echo "${AZURE_SUBSCRIPTIONS}" | jq '')
+
+      - run:
+          name: "Configure Azure CLI"
+          command: |
+            # Configure Azure CLI for each subscription
+            echo "${AZURE_SUBSCRIPTIONS}" | jq -r '.[]' | while read -r sub; do
+              az account set --subscription "$sub"
+              echo "✓ Set subscription: $sub"
+            done
+
+      - run:
+          name: "Run CloudSlash Scan"
+          command: |
+            set +e  # Don't fail immediately
+
+            # Build scan command
+            SCAN_CMD="cloudslash scan"
+            SCAN_CMD="$SCAN_CMD --format=$(parameters.output-format)"
+            SCAN_CMD="$SCAN_CMD --output $(pwd)/cloudslash-results.json"
+            SCAN_CMD="$SCAN_CMD --subscriptions $(parameters.scan-subscriptions)"
+            SCAN_CMD="$SCAN_CMD --timeout $(parameters.timeout)"
+            SCAN_CMD="$SCAN_CMD --fail-on $(parameters.fail-on)"
+
+            # Add optional features
+            if [ "$(parameters.compare-to-baseline)" == "true" ]; then
+              SCAN_CMD="$SCAN_CMD --compare-to-baseline"
+            fi
+
+            # Add parallel flag
+            if [ "$(parallel)" == "true" ]; then
+              SCAN_CMD="$SCAN_CMD --parallel"
+            fi
+
+            # Execute scan
+            echo "Running: $SCAN_CMD"
+            eval $SCAN_CMD
+            SCAN_EXIT_CODE=$?
+
+            # Convert to SARIF format
+            if [ -f "$(pwd)/cloudslash-results.json" ]; then
+              python3 << 'EOF'
+                import json
+
+                try:
+                    with open('cloudslash-results.json', 'r') as f:
+                        results = json.load(f)
+
+                    # Convert to SARIF
+                    sarif = {
+                        "version": "2.1.0",
+                        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+                        "runs": [{
+                            "tool": {
+                                "driver": {
+                                    "name": "CloudSlash",
+                                    "version": "2.0.0"
+                                }
+                            },
+                            "results": []
+                        }]
+                    }
+
+                    # Map findings
+                    for finding in results.get('findings', []):
+                        severity_map = {
+                            'critical': 'error',
+                            'warning': 'warning',
+                            'notice': 'note'
+                        }
+
+                        sarif['runs'][0]['results'].append({
+                            "ruleId": finding.get('ruleId', 'unknown'),
+                            "level": severity_map.get(finding.get('severity', 'notice'), 'note'),
+                            "message": {"text": finding.get('message', '')}
+                        })
+
+                    with open('cloudslash-results.sarif', 'w') as f:
+                        json.dump(sarif, f, indent=2)
+
+                    print("✓ SARIF conversion complete")
+                except Exception as e:
+                    print(f"ERROR: {e}")
+                    exit(1)
+              EOF
+            fi
+
+            echo "Scan exit code: $SCAN_EXIT_CODE"
+            exit $SCAN_EXIT_CODE
+
+      - run:
+          name: "Parse Results"
+          command: |
+            # Parse critical and warning counts
+            if [ -f "$(pwd)/cloudslash-results.json" ]; then
+              CRITICAL=$(jq -r '[.findings[] | select(.severity == "critical")] | length' cloudslash-results.json)
+              WARNING=$(jq -r '[.findings[] | select(.severity == "warning")] | length' cloudslash-results.json)
+              COST=$(jq -r '.costSummary.totalCost // 0' cloudslash-results.json)
+              REGRESSION=$(jq -r '.costSummary.regression // 0' cloudslash-results.json)
+
+              echo "📊 Scan Results"
+              echo "  - Critical: $CRITICAL"
+              echo "  - Warnings: $WARNING"
+              echo "  - Cost: \$$COST"
+              echo "  - Regression: \$$REGRESSION"
+            fi
+
+      - persist_to_workspace:
+          root: .
+          paths:
+            - cloudslash-results.json
+            - cloudslash-results.sarif
+
+# ----------------------------------------------------------------------
+# Workflows
+# ----------------------------------------------------------------------
+workflows:
+  version: 2.1
+
+  # Workflow: Pull Request Gate
+  pr-gate:
+    triggers:
+      - pull_request:
+          branches:
+            - main
+          paths:
+            - 'infrastructure/**'
+            - 'k8s/**'
+    jobs:
+      - install-cloudslash
+      - scan-azure:
+          requires:
+            - install-cloudslash
+      - notify-slide:
+          requires:
+            - scan-azure
+
+  # Workflow: Scheduled Scan
+  scheduled-scan:
+    triggers:
+      - schedule:
+          cron: '0 2 * * *'  # 2 AM daily
+          filters:
+            branches:
+              include:
+                - main
+                - develop
+    jobs:
+      - install-cloudslash:
+          filters:
+            branches:
+              only:
+                - main
+                - develop
+      - scan-azure:
+          requires:
+            - install-cloudslash
+      - notify-slack:
+          requires:
+            - scan-azure
+
+  # Workflow: Production Deployments
+  production-deploy:
+    triggers:
+      - workflow_dispatch:
+          parameters:
+            environment:
+              description: "Target environment"
+              type: string
+              enum:
+                - production
+                - staging
+              default: production
+    jobs:
+      - install-cloudslash
+      - scan-azure:
+          parameters:
+            fail-on: critical
+            cost-threshold: 500.0
+      - notify-slide:
+          requires:
+            - scan-azure
+
+# ----------------------------------------------------------------------
+# Structured Notifications
+# ----------------------------------------------------------------------
+orbs:
+  notify: aeons/notify-cf@0.0

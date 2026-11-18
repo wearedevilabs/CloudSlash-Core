@@ -1,0 +1,13 @@
+name: "cloudslash-plugin-custom"
+version: "1.0.0"
+description: "Example custom provider plugin for CloudSlash"
+author: "Engineering Team"
+license: "Apache-2.0"
+entrypoint: "./cloudslash-plugin-custom"
+capabilities:
+  - "scan"
+  - "quarantine"
+provider: "customcloud"
+supported_regions:
+  - "us-central"
+  - "eu-central"

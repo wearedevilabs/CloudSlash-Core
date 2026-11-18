@@ -1,0 +1,25 @@
+name: Example 3 - Multi-Environment Checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infrastructure/**'
+
+jobs:
+  environment-audit:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        environment: [dev, staging]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run CloudSlash - ${{ matrix.environment }}
+        uses: cloudslash/action@v1
+        with:
+          environment: ${{ matrix.environment }}
+
+      - name: Report for ${{ matrix.environment }}
+        run: |
+          echo "Cost analysis for ${{ matrix.environment }} complete"
+          ls -lh *.json

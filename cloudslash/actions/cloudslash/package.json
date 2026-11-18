@@ -1,0 +1,45 @@
+{
+  "name": "cloudslash-action",
+  "version": "1.0.0",
+  "description": "CloudSlash GitHub Action - Scan infrastructure costs and detect regressions",
+  "main": "action.yml",
+  "scripts": {
+    "lint": "yamllint action.yml .github/workflows/*.yml",
+    "validate": "node validate.js",
+    "build": "bash build.sh",
+    "test": "bash .github/workflows/test-action.sh",
+    "format": "find . -name '*.sh' -type f -exec shellcheck -f gcc {} \\;",
+    "clean": "rm -rf .artifacts cloudslash-binary",
+    "ci": "npm run lint && npm run test && npm run clean"
+  },
+  "keywords": [
+    "cloud",
+    "cost",
+    "aws",
+    "azure",
+    "gcp",
+    "kubernetes",
+    "infrastructure",
+    "monitoring",
+    "ci-cd",
+    "regression",
+    "price-alerts"
+  ],
+  "author": "CloudSlash Team",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cloudslash/action.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cloudslash/action/issues"
+  },
+  "homepage": "https://github.com/cloudslash/action#readme",
+  "devDependencies": {
+    "shellcheck": "^0.9.0",
+    "yamllint": "^1.32.0"
+  },
+  "engines": {
+    "node": ">=16.x"
+  }
+}

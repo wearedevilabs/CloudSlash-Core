@@ -1,0 +1,142 @@
+name: CI/CD Integration Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    # Nightly at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  # GitHub Actions Integration Tests
+  github-actions:
+    name: GitHub Actions Tests
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario:
+          - name: happy-path
+            should_pass: true
+            exit_code: 0
+          - name: cost-increase
+            should_pass: false
+            exit_code: 1
+          - name: config-error
+            should_pass: false
+            exit_code: 2
+          - name: drift-detected
+            should_pass: false
+            exit_code: 3
+          - name: partial-data
+            should_pass: true
+            exit_code: 0
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: true
+
+      - name: Run CloudSlash CLI
+        id: scan
+        run: |
+          cd /workspace/cloudslash
+          go build -o cloudslash ./cmd/cloudslash-cli
+
+          # Test happy path (minimal resources)
+          if [ "${{ matrix.scenario.name }}" = "happy-path" ]; then
+            echo "::group::Running happy path scan"
+            ./cloudslash scan \
+              --tfstate tests/integration/ci-cd/fixtures/minimal-resources.tfstate \
+              --region us-east-1 \
+              --output-dir artifacts/$MATRIX_SCENARIO \
+              --json
+            exit_code=$?
+            echo "::endgroup::"
+          # Test cost increase
+          elif [ "${{ matrix.scenario.name }}" = "cost-increase" ]; then
+            echo "::group::Running cost increase test"
+            ./cloudslash scan \
+              --tfstate tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+              --region us-east-1 \
+              --baseline tests/integration/ci-cd/fixtures/baseline.tfstate \
+              --cost-threshold 2000 \
+              --output-dir artifacts/$MATRIX_SCENARIO \
+              --json
+            exit_code=$?
+            echo "::endgroup::"
+          # Test config error
+          elif [ "${{ matrix.scenario.name }}" = "config-error" ]; then
+            echo "::group::Running config error test"
+            ./cloudslash scan \
+              --tfstate tests/integration/ci-cd/fixtures/invalid-config.yaml \
+              --region us-east-1
+            exit_code=$?
+            echo "::endgroup::"
+          # Test drift detection
+          elif [ "${{ matrix.scenario.name }}" = "drift-detected" ]; then
+            echo "::group::Running drift detection test"
+            ./cloudslash scan \
+              --tfstate tests/integration/ci-cd/fixtures/drift.tfstate \
+              --baseline tests/integration/ci-cd/fixtures/baseline.tfstate \
+              --output-dir artifacts/$MATRIX_SCENARIO \
+              --json
+            exit_code=$?
+            echo "::endgroup::"
+          # Test partial data
+          elif [ "${{ matrix.scenario.name }}" = "partial-data" ]; then
+            echo "::group::Running partial data test"
+            ./cloudslash scan \
+              --tfstate tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+              --region us-east-1 \
+              --output-dir artifacts/$MATRIX_SCENARIO \
+              --json
+            exit_code=$?
+            echo "::endgroup::"
+          fi
+
+          echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
+
+      - name: Validate exit code
+        run: |
+          echo "Expected exit code: ${{ matrix.scenario.exit_code }}"
+          echo "Actual exit code: ${{ steps.scan.outputs.exit_code }}"
+
+          if [ "${{ steps.scan.outputs.exit_code }}" = "${{ matrix.scenario.exit_code }}" ]; then
+            echo "::notice::✓ Exit code matches expected"
+            exit 0
+          else
+            echo "::error::✗ Exit code mismatch"
+            echo "::group::Test artifacts"
+            ls -la artifacts/${{ matrix.scenario.name }}/
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-actions-${{ matrix.scenario.name }}-artifacts
+          path: artifacts/${{ matrix.scenario.name }}/
+
+      - name: Generate test report
+        if: always()
+        run: |
+          echo "### GitHub Actions Integration Test Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Matrix:** ${{ matrix.scenario.name }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Expected Exit Code:** ${{ matrix.scenario.exit_code }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Actual Exit Code:** ${{ steps.scan.outputs.exit_code }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Result:** ${{ steps.scan.result }}" >> $GITHUB_STEP_SUMMARY

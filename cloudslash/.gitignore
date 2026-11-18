@@ -1,0 +1,67 @@
+# Compiled binaries
+/cloudslash-cli
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Secrets and environment
+.env
+.env.*
+
+# Runtime artifacts written by scans and the engine
+mock-out/
+cloudslash-out/
+.cloudslash/
+
+# Test and coverage artifacts
+*.out
+coverage.*
+*.test
+*.prof
+testdata/out/
+
+# Benchmark results and artifacts
+# Do not commit benchmark results to the repository
+# They are stored in CI artifacts and covered by baselines
+.benchmark-results/
+*.benchmark-results/
+benchmark-*.json
+benchmark-*.txt
+benchmark-*.csv
+benchmark-*.html
+benchmark-*.summary
+
+# Also ignore individual benchmark files run locally
+*_bench_test.go
+
+# Temporary benchmark files
+bench_temp_*.txt
+bench_temp_*.json
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Virtual environments
+venv/
+.venv/
+docs-site/venv/
+__pycache__/
+*.pyc
+
+# IDE / Editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+

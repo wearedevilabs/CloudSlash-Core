@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2024-2026 CloudSlash Contributors
+
+package plugin
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Function variables for testing purposes
+var (
+	loadManifestFunc func(string) (*PluginManifest, error)
+	getCacheDirFunc  func() string
+)
+
+// VerifyPluginBinary verifies the Ed25519 signature of a plugin manifest.
+// It checks the signature against the pinned public key from environment or cache.
+// Returns nil only when the manifest signature can be verified.
+func VerifyPluginBinary(path string) error {
+	logger := slog.Default().With("component", "plugin.verify")
+
+	// Load the plugin manifest
+	loadFn := loadManifestFunc
+	if loadFn == nil {
+		loadFn = LoadManifest
+	}
+
+	pluginDir := path
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		pluginDir = filepath.Dir(path)
+	}
+	manifest, err := loadFn(pluginDir)
+	if err != nil {
+		return fmt.Errorf("failed to load plugin manifest: %w", err)
+	}
+
+	// Unsigned plugins require the explicit --allow-unsigned option at the call site.
+	if manifest.Signature == "" {
+		return fmt.Errorf("plugin is unsigned; use --allow-unsigned only for trusted local development")
+	}
+
+	logger.Debug("Verifying plugin signature", "name", manifest.Name, "version", manifest.Version)
+
+	// Get the pinned public key
+	pubKey, ok := getPinnedPublicKey()
+	if !ok {
+		return fmt.Errorf("plugin verification requires CLOUDSLASH_REGISTRY_PUBLIC_KEY")
+	}
+
+	// Perform signature verification
+	if err := verifyManifestSignature(manifest, pubKey); err != nil {
+		return fmt.Errorf("plugin signature verification failed: %w", err)
+	}
+
+	logger.Debug("Plugin signature verified successfully", "name", manifest.Name)
+	return nil
+}
+
+// verifyOfflineMode attempts to verify using cached manifests when no public key is available
+func verifyOfflineMode(path string, manifest *PluginManifest, logger *slog.Logger) error {
+	getCacheFn := getCacheDirFunc
+	if getCacheFn == nil {
+		getCacheFn = getCacheDirectory
+	}
+
+	cacheDir := getCacheFn()
+	if cacheDir == "" {
+		return fmt.Errorf("signature verification failed: no public key configured and no cache directory available")
+	}
+
+	// Look for cached manifest
+	cachePath := filepath.Join(cacheDir, "manifests", manifest.Name+"-"+manifest.Version+".json")
+	cachedData, err := os.ReadFile(cachePath)
+	if err != nil {
+		return fmt.Errorf("signature verification failed: no public key and no cached manifest found")
+	}
+
+	// Parse cached manifest
+	var cachedManifest PluginManifest
+	if err := json.Unmarshal(cachedData, &cachedManifest); err != nil {
+		return fmt.Errorf("failed to parse cached manifest: %w", err)
+	}
+
+	// Compare manifest content
+	if !manifestsEqual(manifest, &cachedManifest) {
+		return fmt.Errorf("manifest content mismatch with cached version")
+	}
+
+	logger.Debug("Verified against cached manifest", "cache_path", cachePath)
+	return nil
+}
+
+// getPinnedPublicKey retrieves the pinned public key from environment variables
+func getPinnedPublicKey() (ed25519.PublicKey, bool) {
+	b64 := strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY"))
+	if b64 == "" {
+		return nil, false
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, false
+	}
+
+	return ed25519.PublicKey(raw), true
+}
+
+// getCacheDirectory returns the cache directory path
+func getCacheDirectory() string {
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(homeDir, ".cloudslash", "cache")
+}
+
+// verifyManifestSignature checks the base64 Ed25519 signature over the
+// canonical manifest content against the pinned public key.
+func verifyManifestSignature(m *PluginManifest, pub ed25519.PublicKey) error {
+	if len(pub) != ed25519.PublicKeySize {
+		return fmt.Errorf("invalid public key size %d", len(pub))
+	}
+
+	sig, err := base64.StdEncoding.DecodeString(m.Signature)
+	if err != nil {
+		return fmt.Errorf("invalid signature encoding: %w", err)
+	}
+
+	canonical, err := manifestCanonical(m)
+	if err != nil {
+		return err
+	}
+
+	if !ed25519.Verify(pub, canonical, sig) {
+		return fmt.Errorf("manifest signature verification failed")
+	}
+
+	return nil
+}
+
+// manifestCanonical returns the deterministic bytes that a signature covers:
+// the manifest JSON with the Signature field stripped. Both signer and verifier
+// use this exact form.
+func manifestCanonical(m *PluginManifest) ([]byte, error) {
+	if m.Raw != nil {
+		cp := *m.Raw
+		cp.Signature = ""
+		return json.Marshal(&cp)
+	}
+	cp := *m
+	cp.Signature = ""
+	return json.Marshal(&cp)
+}
+
+// manifestsEqual compares two manifests for equality (excluding signature)
+func manifestsEqual(a, b *PluginManifest) bool {
+	// Create copies without signatures for comparison
+	aCopy := *a
+	aCopy.Signature = ""
+	bCopy := *b
+	bCopy.Signature = ""
+
+	aBytes, err1 := json.Marshal(aCopy)
+	bBytes, err2 := json.Marshal(bCopy)
+
+	if err1 != nil || err2 != nil {
+		return false
+	}
+
+	return string(aBytes) == string(bBytes)
+}

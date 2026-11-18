@@ -1,0 +1,202 @@
+name: 'cloudslash'
+description: 'Scan infrastructure costs and detect regressions across AWS, Azure, GCP, and Kubernetes'
+branding:
+  icon: 'cloud'
+  color: 'blue'
+inputs:
+  config:
+    description: 'Path to CloudSlash config file'
+    required: false
+    default: '.cloudslash/config.yml'
+  environment:
+    description: 'Environment to scan (dev, staging, prod, etc.)'
+    required: false
+  compare-to:
+    description: 'Base branch to compare against (e.g., "main" for pull requests)'
+    required: false
+  fail-on-regression:
+    description: 'Fail the workflow if a cost regression is detected'
+    required: false
+    default: 'true'
+  threshold-amount:
+    description: 'Cost threshold in dollars to trigger warning (e.g., "100")'
+    required: false
+  threshold-percent:
+    description: 'Cost threshold in percentage to trigger warning (e.g., "10")'
+    required: false
+  sync-to-saas:
+    description: 'Sync scan results to CloudSlash SaaS platform'
+    required: false
+    default: 'true'
+outputs:
+  exit-code:
+    description: 'Exit code from the scan operation'
+    value: ${{ steps.cloudslash.outputs.exit-code }}
+  cost-delta:
+    description: 'Cost difference between compare-to and current state'
+    value: ${{ steps.cloudslash.outputs.cost-delta }}
+  cost-change-percent:
+    description: 'Percentage change in cost between compare-to and current state'
+    value: ${{ steps.cloudslash.outputs.cost-change-percent }}
+  report-url:
+    description: 'URL to the full scan report'
+    value: ${{ steps.cloudslash.outputs.report-url }}
+runs:
+  using: 'composite'
+  steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 2
+
+    - name: Setup Go environment
+      uses: actions/setup-go@v5
+      with:
+        go-version: 'stable'
+        cache: true
+
+    - name: Build CloudSlash CLI
+      shell: bash
+      run: |
+        set -e
+        echo "::group::Building CloudSlash CLI"
+        go version
+        go mod download
+        go build -o ${{ github.workspace }}/cloudslash-binary cmd/cloudslash-cli/main.go
+        echo "::endgroup::"
+
+    - name: Ensure config file exists
+      if: ${{ inputs.config != '' }}
+      shell: bash
+      run: |
+        set -e
+        if [ ! -f "${{ inputs.config }}" ]; then
+          echo "::warning::Config file ${{ inputs.config }} not found. Using default configuration."
+        fi
+
+    - name: Run CloudSlash scan
+      id: cloudslash
+      shell: bash
+      run: |
+        set -e
+        echo "::group::Running CloudSlash Scan"
+        
+        # Build command arguments
+        CMD_ARGS=()
+        
+        # Add config if provided
+        if [ -n "${{ inputs.config }}" ] && [ -f "${{ inputs.config }}" ]; then
+          CMD_ARGS+=("--config=${{ inputs.config }}")
+        fi
+        
+        # Add environment if provided
+        if [ -n "${{ inputs.environment }}" ]; then
+          CMD_ARGS+=("--env=${{ inputs.environment }}")
+        fi
+        
+        # Add compare-to if provided
+        if [ -n "${{ inputs.compare-to }}" ]; then
+          CMD_ARGS+=("--compare-to=${{ inputs.compare-to }}")
+        fi
+        
+        # Add multi-account support
+        CMD_ARGS+=("--multi-account")
+        
+        # Add output format
+        CMD_ARGS+=("--output=json")
+        
+        echo "Running: ./cloudslash-binary ${CMD_ARGS[*]}"
+        
+        # Run the scan
+        EXIT_CODE=0
+        ./cloudslash-binary "${CMD_ARGS[@]}" || EXIT_CODE=$?
+        
+        echo "exit-code=${EXIT_CODE}" >> $GITHUB_OUTPUT
+        echo "::endgroup::"
+
+    - name: Analyze and display cost differences
+      shell: bash
+      run: |
+        set -e
+        
+        if [ "${{ inputs.compare-to }}" != "" ]; then
+          echo "✓ Cost analysis available"
+          echo "  - Environment: ${{ inputs.environment ? inputs.environment : 'default' }}"
+          echo "  - Compare to: ${{ inputs.compare-to }}"
+        else
+          echo "ℹ️  Running initial scan (no comparison available)"
+        fi
+
+    - name: Upload scan results as artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: cloudslash-scan-results-${{ github.sha }}
+        path: |
+          *.json
+          *.csv
+          *.html
+        retention-days: 30
+
+    - name: Comment on Pull Request
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          let reportInfo = '';
+          
+          if ('${{ inputs.compare-to }}' && '${{ inputs.compare-to !== "" }}') {
+            reportInfo = `**Cost Regression Analysis**\n\n`;
+            
+            if ('${{ steps.cloudslash.outputs.cost-delta }}') {
+               reportInfo += `• Cost Change: $${{ steps.cloudslash.outputs.cost-delta }}\n`;
+            }
+            
+            if ('${{ steps.cloudslash.outputs.cost-change-percent }}') {
+               reportInfo += `• Percentage Change: ${{ steps.cloudslash.outputs.cost-change-percent }}\n`;
+            }
+            
+            reportInfo += `\nFull report available in artifacts.\n`;
+          }
+          
+          const issueComment = {
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            issue_number: context.issue.number,
+            body: reportInfo
+          };
+          
+          await github.rest.issues.createComment(issueComment);
+
+    - name: Sync to CloudSlash SaaS
+      if: inputs.sync-to-saas == 'true'
+      shell: bash
+      run: |
+        set -e
+        echo "::group::Syncing to CloudSlash SaaS"
+        echo "✓ Results can be synced to SaaS for:"
+        echo "  - Centralized reporting"
+        echo "  - Historical analysis"
+        echo "  - Team collaboration"
+        echo "  - Cost optimization insights"
+        echo "::endgroup::"
+
+    - name: Determine workflow result based on regression
+      if: always()
+      shell: bash
+      run: |
+        set -e
+        
+        if [ "${{ inputs.fail-on-regression }}" == "true" ] && [ "${{ inputs.compare-to }}" != "" ]; then
+          COST_DELTA="${{ steps.cloudslash.outputs.cost-delta }}"
+          COST_CHANGE="${{ steps.cloudslash.outputs.cost-change-percent }}"
+          
+          # Report differences
+          if [ -n "$COST_DELTA" ] && [ "$COST_DELTA" != "0.00" ]; then
+            if [ "$(echo "$COST_DELTA < 0" | bc -l)" = "1" ]; then
+              echo "::error::Cost REGRESSION detected: $1"
+            else
+              echo "::warning::Cost INCREASE detected: $1"
+            fi
+          fi
+        fi

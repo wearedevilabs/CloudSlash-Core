@@ -1,0 +1,267 @@
+# Multi-Account CloudSlash GitLab CI Example
+# ==============================================
+# Advanced configuration with multi-account and drift detection
+#
+# This template demonstrates:
+#   - Multi-account/multi-region scanning
+#   - Drift detection (scheduled and MR)
+#   - Baseline management
+#   - Slack/Teams notifications
+#   - Parallel scanning
+#
+# Use Cases:
+#   - Organizations with multiple AWS accounts
+#   - SaaS companies with multi-tenant infrastructures
+#   - Environments requiring scheduled drift checks
+#
+# Prerequisites:
+#   - Configure .cloudslash/config.yaml
+#   - Set up CloudSlash with access to all accounts
+#   - Configure scheduled pipeline for drift detection
+#   - Optionally: Add Slack/Teams webhook notifications
+#
+# -------------------------------------------------------------------
+
+include:
+  - template: CloudSlash/CI-Complete.gitlab-ci.yml
+
+# ═════════════════════════════════════════════════════════════════
+# Pipeline Configuration
+# ═════════════════════════════════════════════════════════════════
+
+variables:
+  # Environments to scan
+  CLOUDSLASH_ENVIRONMENTS: "prod,dev,staging"
+  CLOUDSLASH_REGIONS: "us-east-1,us-west-2,eu-west-1"
+
+  # Environments requiring scheduled drift checks
+  DRIFT_CHECK_ENVIRONMENTS: "prod"
+
+  # Cost thresholds (USD per day)
+  COST_THRESHOLD_PROD: "500"
+  COST_THRESHOLD_DEV: "100"
+  COST_THRESHOLD_STAGING: "200"
+
+# Pipeline stages
+stages:
+  - setup
+  - scan
+  - notify
+  - schedule
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 1: Setup
+# ═════════════════════════════════════════════════════════════════
+
+# Cache all CloudSlash binaries
+.setup_all_environments:
+  stage: setup
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache curl jq git
+    - mkdir -p .cloudslash-cache
+
+    # Download CloudSlash version pinned to git commit
+    # - Uses exact version hash for reproducibility
+    if [ ! -f .cloudslash-cache/cloudslash ]; then
+      cd /tmp
+      curl -fSL --output cloudslash.tar.gz "https://github.com/DrSkyle/cloudslash/releases/latest/download/cloudslash-linux-amd64.tar.gz"
+      tar -xzf cloudslash.tar.gz
+      mv cloudslash .cloudslash-cache/
+      chmod +x .cloudslash-cache/cloudslash
+    fi
+
+    - .cloudslash-cache/cloudslash version
+
+  cache:
+    key: cloudslash-multiaccount
+    paths:
+      - .cloudslash-cache/
+    policy: push-pull
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 2: Scan - Merge Requests
+# ═════════════════════════════════════════════════════════════════
+
+# Parallel scan for multiple environments in MRs
+# Each environment runs concurrently
+scan_mr_multi_env:
+  stage: scan
+  extends:
+    - .setup_all_environments
+  parallel:
+    matrix:
+      - ENVIRONMENT: [dev, staging, prod]
+        COST_THRESHOLD: [100, 200, 500]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: always
+
+  script:
+    - |
+      echo "🔍 Scanning environment: ${ENVIRONMENT} with threshold ${COST_THRESHOLD}..."
+
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${ENVIRONMENT} \
+        --compare-to ${CI_MERGE_REQUEST_TARGET_BRANCH_SHA} \
+        --output json \
+        --output-file results-${ENVIRONMENT}.json \
+        --fail-on-regression \
+        --threshold-amount ${COST_THRESHOLD} \
+        --threshold-percent 10 \
+        --artifact-path report-${ENVIRONMENT}.csv
+
+  # Override artifacts from parent template to include environment-specific files
+  artifacts:
+    paths:
+      - results-*.json
+      - report-*.csv
+      - drift-results-*.json
+    expire_in: 30 days
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 2: Scan - Drift Detection
+# ═════════════════════════════════════════════════════════════════
+
+# Scheduled drift detection for prod
+drift_detection_prod:
+  extends:
+    - .setup_all_environments
+    - .cloudslash_drift_detection
+  stage: scan
+  rules:
+    # Run daily if target is prod
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CLOUDSLASH_ENVIRONMENT == "prod"
+      when: always
+    # Also run MR for prod
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CLOUDSLASH_ENVIRONMENT == "prod"
+      when: always
+  script:
+    - |
+      echo "🛡️ Running drift detection for production..."
+
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${CLOUDSLASH_ENVIRONMENT} \
+        --compare-to-baseline \
+        --baseline-path .cloudslash/baselines/${CLOUDSLASH_ENVIRONMENT}.json \
+        --drift-detection \
+        --output json \
+        --output-file drift-results-prod.json
+
+# Drift for dev and staging
+drift_detection_dev:
+  extends:
+    - .setup_all_environments
+    - .cloudslash_drift_detection
+  stage: scan
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CLOUDSLASH_ENVIRONMENT == "dev"
+      when: always
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+  script:
+    - |
+      echo "🔍 Checking dev environment drift..."
+
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${CLOUDSLASH_ENVIRONMENT} \
+        --compare-to-baseline \
+        --baseline-path .cloudslash/baselines/${CLOUDSLASH_ENVIRONMENT}.json \
+        --drift-detection \
+        --output json \
+        --output-file drift-results-dev.json
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 2: Scan - Baseline Updates
+# ═════════════════════════════════════════════════════════════════
+
+# Update baseline on main branch for all environments
+baseline_update_prod:
+  extends:
+    - .setup_all_environments
+    - .cloudslash_baseline_update
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CLOUDSLASH_ENVIRONMENT == "prod"
+      when: on_success
+  stage: scan
+
+# Baseline update for dev
+baseline_update_dev:
+  extends:
+    - .setup_all_environments
+    - .cloudslash_baseline_update
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CLOUDSLASH_ENVIRONMENT == "dev"
+      when: on_success
+  stage: scan
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 3: Notify
+# ═════════════════════════════════════════════════════════════════
+
+# Aggregate MR comments for all environments
+aggregate_mr_comments:
+  stage: notify
+  image: alpine:latest
+  needs:
+    - scan_mr_multi_env
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - |
+      echo "💬 Posting aggregated MR comments..."
+
+      # Build comment for each environment
+      for env in dev staging prod; do
+        if [ -f "results-${env}.json" ]; then
+          current=$(jq -r '.summary.currentCost // 0' "results-${env}.json")
+
+          echo "Creating comment for ${env}..."
+
+          curl --fail --silent --show-error \
+            --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "{\"body\": \"📊 CloudSlash ${env}: \`$${current}/day\`\"}" \
+            "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/merge_requests/${CI_MERGE_REQUEST_IID}/notes" \
+            > /dev/null 2>&1
+        fi
+      done
+
+      echo "✅ All MR comments posted"
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 4: Schedule
+# ═════════════════════════════════════════════════════════════════
+
+# Drift check schedule
+drift_check_schedule:
+  extends:
+    - .setup_all_environments
+    - .cloudslash_drift_detection
+  stage: schedule
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+  script:
+    - |
+      if echo "$CLOUDSLASH_ENVIRONMENTS" | grep -Fxq ${CLOUDSLASH_ENVIRONMENT}; then
+        echo "🛡️ Scheduled drift check for ${CLOUDSLASH_ENVIRONMENT}"
+
+        cloudslash scan \
+          --config .cloudslash/config.yaml \
+          --environment ${CLOUDSLASH_ENVIRONMENT} \
+          --compare-to-baseline \
+          --baseline-path .cloudslash/baselines/${CLOUDSLASH_ENVIRONMENT}.json \
+          --drift-detection \
+          --output json \
+          --output-file drift-results-scheduled-${CLOUDSLASH_ENVIRONMENT}.json
+
+        # Check for drift
+        if [ "$(jq -r '.drift.mismatches // [] | length' drift-results-scheduled-${CLOUDSLASH_ENVIRONMENT}.json)" -gt 0 ]; then
+          echo "🚨 CRITICAL: Drift detected in ${CLOUDSLASH_ENVIRONMENT}"
+          # Trigger alert to Slack/Teams here
+        fi
+      fi

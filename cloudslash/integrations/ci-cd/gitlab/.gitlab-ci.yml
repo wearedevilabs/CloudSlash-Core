@@ -1,0 +1,178 @@
+# GitLab CI/CD Example for CloudSlash
+# 
+# Copy this file to your repository root as .gitlab-ci.yml
+# 
+# Features:
+# - Merge request cost scanning
+# - Scheduled drift detection
+# - Multi-environment support
+# - MR comments with cost summary
+
+variables:
+  CLOUDSLASH_VERSION: "v1.0.0"
+  COST_THRESHOLD_AMOUNT: "100"
+  COST_THRESHOLD_PERCENT: "10"
+
+stages:
+  - scan
+  - notify
+
+# Cache CloudSlash binary
+cache:
+  paths:
+    - .cloudslash-cache/
+
+# Template for scanning jobs
+.cloudslash_scan:
+  stage: scan
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache curl jq aws-cli
+    - |
+      # Install CloudSlash if not cached
+      if [ ! -f .cloudslash-cache/cloudslash ]; then
+        curl -sSL "https://github.com/DrSkyle/cloudslash/releases/download/${CLOUDSLASH_VERSION}/cloudslash-linux-amd64.tar.gz" | tar -xz
+        mv cloudslash .cloudslash-cache/
+      fi
+      chmod +x .cloudslash-cache/cloudslash
+      export PATH="$PWD/.cloudslash-cache:$PATH"
+      cloudslash version
+
+# MR Cost Scan
+cost_scan_mr:
+  extends: .cloudslash_scan
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    ENVIRONMENT: "dev"
+  script:
+    - |
+      # Run cost comparison for MR
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${ENVIRONMENT} \
+        --compare-to ${CI_MERGE_REQUEST_TARGET_BRANCH_SHA} \
+        --output json \
+        --output-file results.json \
+        --fail-on-regression \
+        --threshold-amount ${COST_THRESHOLD_AMOUNT} \
+        --threshold-percent ${COST_THRESHOLD_PERCENT} \
+        --artifact-path report.csv
+    - |
+      # Parse results for MR comment
+      EXIT_CODE=$?
+      echo "exit_code=$EXIT_CODE" >> scan.env
+      
+      if [ -f results.json ]; then
+        CURRENT_COST=$(jq -r '.summary.currentCost // 0' results.json)
+        BASELINE_COST=$(jq -r '.summary.baselineCost // 0' results.json)
+        DELTA=$(jq -r '.summary.delta // 0' results.json)
+        PERCENT=$(jq -r '.summary.percentChange // 0' results.json)
+        
+        echo "current_cost=$CURRENT_COST" >> scan.env
+        echo "baseline_cost=$BASELINE_COST" >> scan.env
+        echo "delta=$DELTA" >> scan.env
+        echo "percent=$PERCENT" >> scan.env
+      fi
+  artifacts:
+    paths:
+      - results.json
+      - report.csv
+      - scan.env
+    expire_in: 30 days
+    reports:
+      dotenv: scan.env
+
+# Post MR comment
+comment_mr:
+  stage: notify
+  image: alpine/curl:latest
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  needs:
+    - cost_scan_mr
+  script:
+    - |
+      # Build MR comment
+      case $EXIT_CODE in
+        0) EMOJI="✅" STATUS="No Regression" ;;
+        1) EMOJI="⚠️" STATUS="Cost Regression Detected" ;;
+        2) EMOJI="❌" STATUS="Scan Error" ;;
+        *) EMOJI="❓" STATUS="Unknown" ;;
+      esac
+      
+      # Build comment (single line to avoid YAML issues)
+      COMMENT="## ${EMOJI} CloudSlash Cost Scan - Status: ${STATUS} | Baseline: $${BASELINE_COST}/day | Current: $${CURRENT_COST}/day | Delta: ${DELTA} (${PERCENT}%)"
+      
+      if [ "$EXIT_CODE" -eq 1 ]; then
+        COMMENT="${COMMENT} | ⚠️ Cost regression detected! Review before merging."
+      fi
+      
+      # Post to GitLab MR
+      curl --fail --request POST \
+        --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        --header "Content-Type: application/json" \
+        --data "{\"body\": \"${COMMENT}\"}" \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/merge_requests/${CI_MERGE_REQUEST_IID}/notes"
+
+# Drift Detection (Scheduled)
+drift_detection:
+  extends: .cloudslash_scan
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: always
+  variables:
+    ENVIRONMENT: "prod"
+  script:
+    - |
+      # Run drift detection
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${ENVIRONMENT} \
+        --compare-to-baseline \
+        --baseline-path .cloudslash/baselines/${ENVIRONMENT}.json \
+        --drift-detection \
+        --output json \
+        --output-file drift-results.json
+    - |
+      EXIT_CODE=$?
+      
+      if [ $EXIT_CODE -eq 3 ]; then
+        echo "🚨 Drift detected in ${ENVIRONMENT}!"
+        # Could trigger Slack/Teams notification here
+      elif [ $EXIT_CODE -eq 0 ]; then
+        echo "✅ No drift detected"
+      else
+        echo "❌ Scan error"
+        exit 1
+      fi
+  artifacts:
+    paths:
+      - drift-results.json
+    expire_in: 90 days
+
+# Main branch scan (baseline update)
+scan_main:
+  extends: .cloudslash_scan
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    ENVIRONMENT: "prod"
+  script:
+    - |
+      # Scan and update baseline
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${ENVIRONMENT} \
+        --update-baseline \
+        --baseline-path .cloudslash/baselines/${ENVIRONMENT}.json \
+        --output json
+    - |
+      # Commit updated baseline
+      git config user.email "cloudslash@example.com"
+      git config user.name "CloudSlash Bot"
+      git add .cloudslash/baselines/
+      git commit -m "Update ${ENVIRONMENT} baseline [skip ci]" || echo "No changes"
+      git push origin HEAD:${CI_DEFAULT_BRANCH} || echo "Push failed"
+  only:
+    - main

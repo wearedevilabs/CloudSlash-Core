@@ -1,0 +1,9 @@
+history_url: ""
+json_logs: false
+otel_endpoint: ""
+output_dir: cloudslash-out
+required_tags: ""
+rules_file: ""
+slack_webhook: ""
+tfstate: terraform.tfstate
+verbose: false

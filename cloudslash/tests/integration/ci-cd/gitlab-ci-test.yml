@@ -1,0 +1,185 @@
+# GitLab CI Integration Tests
+
+stages:
+  - test
+  - validate
+  - report
+
+variables:
+  CLOUDSLASH_VERSION: "latest"
+  ARTIFACTS_DIR: "${CI_PROJECT_DIR}/tests/integration/ci-cd/artifacts"
+  MOCK_SEED: "12345"  # Deterministic mock seed
+
+# Template for scanning tests
+.test_template: &scan-test
+  image: golang:1.21
+  stage: test
+  artifacts:
+    paths:
+      - ${ARTIFACTS_DIR}/$SCENARIO_NAME
+      - ${ARTIFACTS_DIR}/$SCENARIO_NAME/*.json
+    expire_in: 1 week
+    when: always
+
+  before_script:
+    - cd ${CI_PROJECT_DIR}
+    - go build -o cloudslash ./cmd/cloudslash-cli
+    - mkdir -p ${ARTIFACTS_DIR}/$SCENARIO_NAME
+
+  after_script:
+    - echo "Exit code: ${EXIT_CODE}"
+    - echo "Expected: ${EXPECTED_EXIT_CODE}"
+
+# Test scenarios
+happy-path:
+  <<: *scan-test
+  variables:
+    SCENARIO_NAME: "happy-path"
+    EXPECTED_EXIT_CODE: 0
+  script:
+    - |
+      cd ${CI_PROJECT_DIR}
+      ./cloudslash scan \
+        --tfstate tests/integration/ci-cd/fixtures/minimal-resources.tfstate \
+        --region us-east-1 \
+        --output-dir ${ARTIFACTS_DIR}/$SCENARIO_NAME \
+        --json
+      EXIT_CODE=$?
+
+cost-increase:
+  <<: *scan-test
+  variables:
+    SCENARIO_NAME: "cost-increase"
+    EXPECTED_EXIT_CODE: 1
+  script:
+    - |
+      cd ${CI_PROJECT_DIR}
+      ./cloudslash scan \
+        --tfstate tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+        --region us-east-1 \
+        --baseline tests/integration/ci-cd/fixtures/baseline.tfstate \
+        --cost-threshold 2000 \
+        --output-dir ${ARTIFACTS_DIR}/$SCENARIO_NAME \
+        --json
+      EXIT_CODE=$?
+
+config-error:
+  <<: *scan-test
+  variables:
+    SCENARIO_NAME: "config-error"
+    EXPECTED_EXIT_CODE: 2
+  script:
+    - |
+      cd ${CI_PROJECT_DIR}
+      ./cloudslash scan \
+        --tfstate tests/integration/ci-cd/fixtures/invalid-config.yaml \
+        --region us-east-1
+      EXIT_CODE=$?
+
+drift-detected:
+  <<: *scan-test
+  variables:
+    SCENARIO_NAME: "drift-detected"
+    EXPECTED_EXIT_CODE: 3
+  script:
+    - |
+      cd ${CI_PROJECT_DIR}
+      ./cloudslash scan \
+        --tfstate tests/integration/ci-cd/fixtures/drift.tfstate \
+        --baseline tests/integration/ci-cd/fixtures/baseline.tfstate \
+        --output-dir ${ARTIFACTS_DIR}/$SCENARIO_NAME \
+        --json
+      EXIT_CODE=$?
+
+partial-data:
+  <<: *scan-test
+  variables:
+    SCENARIO_NAME: "partial-data"
+    EXPECTED_EXIT_CODE: 0
+  script:
+    - |
+      cd ${CI_PROJECT_DIR}
+      ./cloudslash scan \
+        --tfstate tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+        --region us-east-1 \
+        --output-dir ${ARTIFACTS_DIR}/$SCENARIO_NAME \
+        --json
+      EXIT_CODE=$?
+
+# Parallel execution for CI/CD integration tests
+parallel-test:
+  image: golang:1.21
+  stage: test
+  parallel:
+    matrix:
+      - SCENARIO_NAME: [happy-path, cost-increase, config-error, drift-detected, partial-data]
+  artefacts:
+    paths:
+      - ${ARTIFACTS_DIR}/$SCENARIO_NAME
+      - ${ARTIFACTS_DIR}/$SCENARIO_NAME/*.json
+    expire_in: 1 week
+    when: always
+
+  before_script:
+    - cd ${CI_PROJECT_DIR}
+    - go build -o cloudslash ./cmd/cloudslash-cli
+    - mkdir -p ${ARTIFACTS_DIR}/$SCENARIO_NAME
+
+  script:
+    - |
+      cd ${CI_PROJECT_DIR}
+      ./cloudslash scan \
+        --tfstate tests/integration/ci-cd/fixtures/${SCENARIO_NAME}.tfstate \
+        --region us-east-1 \
+        --output-dir ${ARTIFACTS_DIR}/$SCENARIO_NAME \
+        --json
+      EXIT_CODE=$?
+
+# Generate integration test report
+validation:
+  image: golang:1.21
+  stage: validate
+  needs:
+    - parallel-test
+  script:
+    - |
+      echo "## CI/CD Integration Test Report" >> test-report.md
+      echo "" >> test-report.md
+      echo "- **CI Pipeline:** ${CI_PIPELINE_ID}" >> test-report.md
+      echo "- **Commit:** ${CI_COMMIT_SHORT_SHA}" >> test-report.md
+      echo "- **Branch:** ${CI_COMMIT_REF_NAME}" >> test-report.md
+      echo "" >> test-report.md
+
+      for dir in happy-path cost-increase config-error drift-detected partial-data; do
+        if [ -d "${ARTIFACTS_DIR}/$dir" ]; then
+          echo "- [${dir}](artifacts/$dir/" >> test-report.md
+          echo "" >> test-report.md
+        fi
+      done
+
+      cat test-report.md
+      echo "[数]: ${{ test-report.md }}" | tee test-report.md
+
+  artifacts:
+    reports:
+      markdown: test-report.md
+    expire_in: 1 week
+
+# Dependency scanning
+sast:
+  stage: validate
+  image: golang:1.21
+  script:
+    - echo "Running SAST on integration tests..."
+    - go vet ./tests/integration/ci-cd/...
+  allow_failure: true
+
+# Security scan
+container_scanning:
+  stage: validate
+  image: golang:1.21
+  script:
+    echo "Running container security scan..."
+  allow_failure: true
+  only:
+    - merge_requests

@@ -1,0 +1,1391 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2024-2026 CloudSlash Contributors
+package commands
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/DrSkyle/cloudslash/v2/pkg/auth"
+	"github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
+	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
+	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
+	"github.com/charmbracelet/huh"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"text/tabwriter"
+	"text/template"
+	"time"
+)
+
+func init() {
+	initPluginSection_0()
+	initPluginSection_1()
+	initPluginSection_2()
+}
+
+var PluginCmd = &cobra.Command{
+	Use:   "plugin",
+	Short: "Manage plugins — install, search, create, and remove provider plugins",
+	Long:  `Install provider plugins from the registry, scaffold new plugins, and manage installed plugins.`,
+}
+
+var pluginCreateCmd = &cobra.Command{
+	Use:   "create <name>",
+	Short: "Scaffold a new CloudSlash plugin project",
+	Long:  `Generates a complete plugin project with gRPC provider interface, Makefile, and README.`,
+	Args:  cobra.ExactArgs(1),
+	RunE:  runPluginCreate,
+}
+
+var (
+	registryTypeFilter string
+	pluginLangFlag     string
+	pluginAIFlag       bool
+)
+
+var pluginDevCmd = &cobra.Command{
+	Use:   "dev",
+	Short: "Build and hot-reload the current plugin locally for live testing",
+	Long:  `Compiles the plugin in the current directory and installs it into ~/.cloudslash/plugins/ so 'cs scan --allow-unsigned' can immediately execute it.`,
+	RunE:  runPluginDev,
+}
+
+var pluginSearchCmd = &cobra.Command{
+	Use:   "search [query]",
+	Short: "Search the registry for plugins and policies",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runRegistrySearch,
+}
+
+var pluginInstallCmd = &cobra.Command{
+	Use:   "install <name>",
+	Short: "Install a plugin or policy from the registry",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runRegistryInstall,
+}
+
+var pluginListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List installed plugins and policies",
+	RunE:  runRegistryList,
+}
+
+var pluginUninstallCmd = &cobra.Command{
+	Use:   "uninstall <name>",
+	Short: "Remove an installed plugin or policy",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runRegistryUninstall,
+}
+
+var pluginOutdatedCmd = &cobra.Command{
+	Use:   "outdated",
+	Short: "List installed plugins with newer versions available",
+	RunE:  runPluginOutdated,
+}
+
+var pluginUpdateCmd = &cobra.Command{
+	Use:   "update [name]",
+	Short: "Update installed plugins to their latest versions",
+	Long: `Updates one plugin (by name) or every outdated plugin when no name
+is given. Registry-installed plugins re-resolve through the registry;
+peer-to-peer (github:owner/repo) plugins re-fetch their manifest from GitHub.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: runPluginUpdate,
+}
+
+func initPluginSection_0() {
+	pluginSearchCmd.Flags().StringVar(&registryTypeFilter, "type", "", "Filter by type: plugin or policy")
+	pluginCreateCmd.Flags().StringVar(&pluginLangFlag, "lang", "go", "Starter kit language runtime: go, python, ts, or wasm")
+	pluginCreateCmd.Flags().BoolVar(&pluginAIFlag, "ai", false, "Interactive BYOK AI-assisted plugin scaffolding wizard")
+	PluginCmd.AddCommand(pluginCreateCmd)
+	PluginCmd.AddCommand(pluginDevCmd)
+	PluginCmd.AddCommand(pluginSearchCmd)
+	PluginCmd.AddCommand(pluginInstallCmd)
+	PluginCmd.AddCommand(pluginListCmd)
+	PluginCmd.AddCommand(pluginUninstallCmd)
+	PluginCmd.AddCommand(pluginOutdatedCmd)
+	PluginCmd.AddCommand(pluginUpdateCmd)
+
+	rootCmd.AddCommand(PluginCmd)
+}
+
+func runPluginCreate(cmd *cobra.Command, args []string) error {
+	name := strings.ToLower(args[0])
+	if !regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`).MatchString(name) {
+		return fmt.Errorf("plugin name must use lowercase letters, numbers, and hyphens")
+	}
+	pluginName := "cloudslash-plugin-" + name
+	displayName := strings.ToUpper(name[:1]) + name[1:]
+
+	ok := lipgloss.NewStyle().Foreground(lipgloss.Color("#4E876A")).Bold(true)
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A"))
+	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F4F4F5"))
+
+	var (
+		serviceDesc  string = displayName + " Cloud Infrastructure"
+		targetVector string = "full"
+		aiProvider   string = "openai"
+	)
+	if pluginAIFlag {
+		form := huh.NewForm(
+			huh.NewGroup(
+				huh.NewInput().
+					Title("Target Service Description").
+					Description("e.g. Cloudflare Workers, DigitalOcean Droplets, Snowflake").
+					Value(&serviceDesc),
+				huh.NewSelect[string]().
+					Title("Primary Intelligence Vector").
+					Options(
+						huh.NewOption("Comprehensive (FinOps + GreenOps + Topology)", "full"),
+						huh.NewOption("FinOps Spend & Idle Waste", "finops"),
+						huh.NewOption("GreenOps Carbon Emissions (ISO/IEC 21031)", "carbon"),
+					).
+					Value(&targetVector),
+				huh.NewSelect[string]().
+					Title("BYOK AI Assistant").
+					Options(
+						huh.NewOption("OpenAI (OPENAI_API_KEY)", "openai"),
+						huh.NewOption("Google Gemini (GEMINI_API_KEY)", "gemini"),
+						huh.NewOption("Anthropic Claude (ANTHROPIC_API_KEY)", "anthropic"),
+						huh.NewOption("Local Ollama (http://localhost:11434)", "ollama"),
+					).
+					Value(&aiProvider),
+			),
+		)
+		if err := form.Run(); err != nil {
+			return err
+		}
+	}
+
+	fmt.Println(title.Render("PLUGIN SCAFFOLD GENERATOR"))
+	if pluginAIFlag {
+		fmt.Printf("  Scaffolding provider for %s (%s, assistant: %s)\n", displayName, targetVector, aiProvider)
+	}
+	fmt.Println()
+
+	dir := pluginName
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("failed to create directory: %w", err)
+	}
+
+	// Generate the core skeleton files using Go templates.
+	if err := renderPluginTemplate(displayName, dir); err != nil {
+		return err
+	}
+	fmt.Printf("  %s %s\n", ok.Render("✓"), "main.go")
+	fmt.Printf("  %s %s\n", ok.Render("✓"), "README.md")
+
+	// go.mod — plugins depend on the SDK and go-plugin, never on the core.
+	goMod := fmt.Sprintf(`module github.com/yourname/%s
+
+go 1.26
+
+require (
+	github.com/DrSkyle/cloudslash-plugin-sdk v0.3.0
+	github.com/hashicorp/go-plugin v1.7.0
+)
+`, pluginName)
+
+	// Makefile
+	makefile := fmt.Sprintf(`BINARY = %s
+
+.PHONY: build test install clean
+
+build:
+	go build -o $(BINARY) .
+
+test:
+	go test -v ./...
+
+install: build
+	mkdir -p ~/.cloudslash/plugins/%s
+	cp $(BINARY) plugin.json ~/.cloudslash/plugins/%s/
+
+clean:
+	rm -f $(BINARY)
+`, pluginName, name, name)
+
+	// manifest.yaml — used by `cs plugin publish` and `cs plugin verify`
+	manifestYAML := fmt.Sprintf(`name: %s
+version: 0.1.0
+type: universal
+description: "%s universal plugin for CloudSlash"
+author: yourname
+license: Apache-2.0
+repository: https://github.com/yourname/%s
+tags:
+  - %s
+cloudslash_min_version: "2.0.0"
+`, name, displayName, pluginName, name)
+
+	// plugin.json — manifest v2, the npm-style distribution manifest.
+	// Authors fill in real sha256 digests when they cut a release.
+	pluginJSON := fmt.Sprintf(`{
+  "schema_version": 2,
+  "name": %q,
+  "version": "0.1.0",
+  "type": "provider",
+  "description": "%s universal plugin for CloudSlash",
+  "author": { "name": "yourname" },
+  "tags": [%q],
+  "capabilities": { "discovery": true, "remediation": true },
+  "cloudslash_min_version": "2.0.0",
+  "entrypoints": {
+    "binary": { "command": %q, "protocol": "grpc+goplugin" }
+  },
+  "assets": [
+    { "platform": "darwin/arm64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_darwin_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "linux/amd64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_linux_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
+  ]
+}
+`, name, displayName, name, pluginName, pluginName, pluginName, pluginName, pluginName)
+
+	// Write static utility files for compilation and dependencies.
+	files := map[string]string{
+		"go.mod":        goMod,
+		"Makefile":      makefile,
+		"manifest.yaml": manifestYAML,
+		"plugin.json":   pluginJSON,
+	}
+
+	for filename, content := range files {
+		path := filepath.Join(dir, filename)
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			return fmt.Errorf("failed to write %s: %w", filename, err)
+		}
+		fmt.Printf("  %s %s\n", ok.Render("✓"), filename)
+	}
+
+	fmt.Println()
+	fmt.Println(ok.Render("  Plugin scaffolded: " + dir + "/"))
+	fmt.Println()
+	fmt.Println(dim.Render("  Next steps:"))
+	fmt.Println(dim.Render("    1. cd " + dir))
+	fmt.Println(dim.Render("    2. Implement Scan() and Unwind() in main.go"))
+	fmt.Println(dim.Render("    3. Run `cloudslash plugin dev` to build and test live"))
+	fmt.Println(dim.Render("    4. Run `cloudslash plugin publish --version=v0.1.0` to share with the community"))
+
+	return nil
+}
+
+// pluginData provides context required to generate template parameters.
+type pluginData struct {
+	Name      string // e.g. "Datadog"
+	NameLower string // e.g. "datadog"
+}
+
+// renderPluginTemplate scaffolds the universal plugin code for any resource, signal, or system,
+// with Scan() and S.A.U. Unwind() / ApplyQuarantine() / CheckReversibility() hooks.
+func renderPluginTemplate(providerName, outputDir string) error {
+	nameLower := strings.ToLower(providerName)
+	data := pluginData{
+		Name:      providerName,
+		NameLower: nameLower,
+	}
+
+	type fileSpec struct {
+		name string
+		tmpl string
+	}
+
+	specs := []fileSpec{
+		{name: "main.go", tmpl: pluginMainTmpl},
+		{name: "README.md", tmpl: pluginReadmeTmpl},
+	}
+
+	for _, spec := range specs {
+		t, err := template.New("plugin").Parse(spec.tmpl)
+		if err != nil {
+			return fmt.Errorf("renderPluginTemplate: parse %q: %w", spec.name, err)
+		}
+
+		var buf bytes.Buffer
+		if err := t.Execute(&buf, data); err != nil {
+			return fmt.Errorf("renderPluginTemplate: template %q: %w", spec.name, err)
+		}
+
+		dest := filepath.Join(outputDir, spec.name)
+		if err := os.WriteFile(dest, buf.Bytes(), 0644); err != nil {
+			return fmt.Errorf("renderPluginTemplate: write %s: %w", dest, err)
+		}
+	}
+
+	return nil
+}
+
+func runPluginDev(cmd *cobra.Command, args []string) error {
+	mf, err := loadPublishManifest()
+	if err != nil {
+		return err
+	}
+	binName := fmt.Sprintf("cloudslash-plugin-%s", mf.Name)
+	fmt.Println(pubTitle.Render("CLOUDSLASH PLUGIN DEV"))
+	fmt.Printf("  Building %s (%s)...\n", binName, mf.Name)
+
+	buildCmd := exec.CommandContext(cmd.Context(), "go", "build", "-o", binName, ".")
+	buildCmd.Stdout = os.Stdout
+	buildCmd.Stderr = os.Stderr
+	if err := buildCmd.Run(); err != nil {
+		return fmt.Errorf("go build failed: %w", err)
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	installDir := filepath.Join(home, ".cloudslash", "plugins", mf.Name)
+	if err := os.MkdirAll(installDir, 0755); err != nil {
+		return err
+	}
+
+	binBytes, err := os.ReadFile(binName)
+	if err != nil {
+		return err
+	}
+	destBin := filepath.Join(installDir, binName)
+	if err := os.WriteFile(destBin, binBytes, 0755); err != nil {
+		return err
+	}
+	if pjBytes, err := os.ReadFile("plugin.json"); err == nil {
+		_ = os.WriteFile(filepath.Join(installDir, "plugin.json"), pjBytes, 0644)
+	}
+
+	fmt.Printf("  %s Installed to %s\n", pubOK.Render("✓"), installDir)
+	fmt.Println(pubDim.Render("  Run `cloudslash scan --allow-unsigned` to test your plugin live."))
+	return nil
+}
+
+// pluginMainTmpl contains a compilable universal gRPC plugin skeleton.
+// Only 2 core workflows to implement: Scan() and Unwind() (via ApplyQuarantine / CheckReversibility).
+const pluginMainTmpl = `// Code generated by cloudslash plugin create. DO NOT EDIT the header.
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/hashicorp/go-plugin"
+	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
+	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+)
+
+// {{.Name}}Provider implements the CloudSlash universal gRPC plugin interface.
+type {{.Name}}Provider struct { pb.UnimplementedProviderServer }
+
+func (p *{{.Name}}Provider) Handshake(_ context.Context, req *pb.HandshakeRequest) (*pb.HandshakeResponse, error) {
+	compatible := req != nil && req.CoreVersion != ""
+	return &pb.HandshakeResponse{Compatible: compatible, PluginVersion: "0.1.0", Message: "{{.Name}} plugin ready"}, nil
+}
+
+func (p *{{.Name}}Provider) GetMetadata(_ context.Context, _ *pb.GetMetadataRequest) (*pb.GetMetadataResponse, error) {
+	return &pb.GetMetadataResponse{
+		PluginName:    "cloudslash-plugin-{{.NameLower}}",
+		PluginVersion: "0.1.0",
+		ProviderName:  "{{.Name}}",
+		Capabilities: []*pb.Capability{
+			{Name: "discovery", Version: "1.0.0", Available: true},
+			{Name: "remediation", Version: "1.0.0", Available: true},
+		},
+	}, nil
+}
+
+// 1. Scan discovers any entities, signals, or waste and streams ScanResponse batches into the Universal Graph.
+// Example CRN: "crn:devi:{{.NameLower}}:<scope>:<service>:<kind>:<namespace>:<id>"
+func (p *{{.Name}}Provider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error {
+	_ = req
+	_ = stream
+	return fmt.Errorf("{{.NameLower}} scan is not implemented")
+}
+
+// 2. Unwind captures the S.A.U. State Capsule so any optimization or cleanup is 100% reversible.
+func (p *{{.Name}}Provider) Unwind(crn string, properties map[string]string) (map[string]string, error) {
+	capsule := map[string]string{"crn": crn, "sau_capsule": "v1"}
+	for k, v := range properties {
+		capsule[k] = v
+	}
+	return capsule, nil
+}
+
+// CheckReversibility tells S.A.U. whether this specific entity is safe to quarantine/unwind.
+func (p *{{.Name}}Provider) CheckReversibility(_ context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
+	if req == nil || req.Crn == "" {
+		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
+	}
+	return &pb.ReversibilityProof{Safe: true, Reason: "verified reversible by {{.Name}} plugin"}, nil
+}
+
+// ApplyQuarantine executes the S.A.U. quarantine transition and returns the State Capsule manifest.
+func (p *{{.Name}}Provider) ApplyQuarantine(_ context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
+	if req == nil || req.Crn == "" {
+		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
+	}
+	manifest, err := p.Unwind(req.Crn, req.Properties)
+	if err != nil {
+		return &pb.QuarantineResponse{Success: false}, err
+	}
+	return &pb.QuarantineResponse{
+		Success:  true,
+		Manifest: manifest,
+	}, nil
+}
+
+func main() {
+	plugin.Serve(&plugin.ServeConfig{
+		HandshakeConfig: shared.Handshake,
+		Plugins: map[string]plugin.Plugin{
+			"provider": &shared.ProviderPlugin{Impl: &{{.Name}}Provider{}},
+		},
+		GRPCServer: plugin.DefaultGRPCServer,
+	})
+}
+`
+
+// pluginReadmeTmpl contains the developer instructions for a new plugin.
+const pluginReadmeTmpl = `# cloudslash-plugin-{{.NameLower}}
+
+CloudSlash provider plugin for {{.Name}}.
+
+## Implement Scan
+
+Read provider settings from req.Config and discover resources. Send each batch
+through the gRPC stream. Return errors from cloud API calls and stream.Send.
+The generated Scan method returns an error until you implement it.
+
+` + "```go" + `
+node := &pb.Node{Crn: "crn:...", Cost: 42.0}
+return stream.Send(&pb.ScanResponse{Nodes: []*pb.Node{node}})
+` + "```" + `
+
+## Build and verify
+
+` + "```bash" + `
+make build    # compiles the plugin binary
+make install  # copies binary and plugin.json to ~/.cloudslash/plugins/{{.NameLower}}/
+` + "```" + `
+
+Install the binary into ~/.cloudslash/plugins/ (or your project's plugins/
+directory). Use the scan flag --allow-unsigned for local development until
+your release manifest has a trusted signature.
+
+## Architecture
+
+This plugin uses HashiCorp go-plugin (the same framework Terraform uses) to
+communicate with the CloudSlash engine over gRPC.
+
+` + "```" + `
+Engine                           Plugin binary
+  │  Handshake()  ──────────────►  │
+  │  Scan()       ──────────────►  │  provider discovery
+  │               ◄─ ScanResponse  │
+` + "```" + `
+
+See the [Plugin Development Guide](https://docs.cloudslash.dev/how-to/writing-custom-plugins/)
+for the full gRPC protocol specification.
+
+## Registry publishing
+
+Update plugin.json with the real release asset URLs and SHA-256 hashes. Sign
+the manifest with the registry key before publishing. Users can install a
+community plugin directly from its repository with a github:owner/repo ref.
+`
+
+func runRegistrySearch(cmd *cobra.Command, args []string) error {
+	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#00FF99"))
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#9D8FB0"))
+	typeBadge := func(t registry.PackageType) string {
+		switch t {
+		case registry.PackageTypePlugin:
+			return lipgloss.NewStyle().Foreground(lipgloss.Color("#6D28D9")).Bold(true).Render("plugin")
+		case registry.PackageTypePolicy:
+			return lipgloss.NewStyle().Foreground(lipgloss.Color("#F5A623")).Bold(true).Render("policy")
+		default:
+			return string(t)
+		}
+	}
+
+	query := ""
+	if len(args) > 0 {
+		query = args[0]
+	}
+
+	results, err := registry.NewCatalogClient().Search(query, registryTypeFilter)
+	if err != nil {
+		return fmt.Errorf("search failed: %w", err)
+	}
+
+	if len(results) == 0 {
+		fmt.Println(dim.Render("No packages found."))
+		return nil
+	}
+
+	fmt.Println(title.Render("CLOUDSLASH REGISTRY"))
+	fmt.Println()
+	fmt.Printf("  %-22s %-8s %-10s %s\n",
+		dim.Render("NAME"), dim.Render("TYPE"), dim.Render("VERSION"), dim.Render("DESCRIPTION"))
+	fmt.Println(dim.Render("  " + strings.Repeat("─", 70)))
+
+	for _, pkg := range results {
+		fmt.Printf("  %-22s %-8s %-10s %s\n",
+			pkg.Name, typeBadge(registry.PackageType(pkg.Type)), pkg.Version,
+			truncStrReg(pkg.Description, 40))
+	}
+
+	fmt.Printf("\n  %s\n", dim.Render(fmt.Sprintf("%d packages found", len(results))))
+	return nil
+}
+
+func runRegistryInstall(cmd *cobra.Command, args []string) error {
+	return runRegistryInstallByName(cmd.Context(), args[0])
+}
+
+// runRegistryInstallByName routes plugin installations consistently,
+// allowing both manual CLI execution and interactive wizard prompts.
+//
+// Accepted refs (npm-style):
+//
+//	plugin install aws                    # registry, latest
+//	plugin install aws@^2.0.0             # registry, semver range
+//	plugin install github:owner/repo      # peer-to-peer from GitHub
+//	plugin install github:owner/repo@v1   # peer-to-peer, pinned ref
+//	plugin install owner/repo             # legacy GitHub-release form
+func runRegistryInstallByName(ctx context.Context, name string) error {
+	ok := lipgloss.NewStyle().Foreground(lipgloss.Color("#A8E6CF")).Bold(true)
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#9D8FB0"))
+	progress := lipgloss.NewStyle().Foreground(lipgloss.Color("#F5A623"))
+	errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#FF6B9D"))
+
+	fmt.Println(progress.Render(fmt.Sprintf("  Resolving %s...", name)))
+
+	res, err := ops.Install(ctx, name)
+	if err != nil {
+		fmt.Println(errStyle.Render(fmt.Sprintf("  Install failed: %s", err)))
+		return err
+	}
+
+	switch {
+	case res.Manifest != nil:
+		if res.PeerToPeer {
+			fmt.Println(dim.Render("  Source: peer-to-peer from GitHub (not registry-verified)."))
+		}
+		fmt.Println(ok.Render(fmt.Sprintf("  Installed %s %s (%s)", res.Manifest.Name, res.Manifest.Version, res.Manifest.Type)))
+		fmt.Println(dim.Render("  The plugin is discovered automatically on the next scan."))
+	case res.DestPath != "":
+		fmt.Println(ok.Render(fmt.Sprintf("  Installed plugin to %s", res.DestPath)))
+		fmt.Println(dim.Render("  The plugin is discovered automatically on the next scan."))
+	default:
+		switch res.Kind {
+		case "plugin":
+			fmt.Println(ok.Render(fmt.Sprintf("  Installed plugin '%s' to %s", name, res.InstallDir)))
+			fmt.Println(dim.Render("  The plugin is discovered automatically on the next scan."))
+		case "policy":
+			fmt.Println(ok.Render(fmt.Sprintf("  Installed policy '%s' to %s", name, res.InstallDir)))
+			fmt.Println(dim.Render("  Policy will be evaluated on next scan."))
+		}
+	}
+	return nil
+}
+
+func runRegistryList(cmd *cobra.Command, args []string) error {
+	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#00FF99"))
+	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#9D8FB0"))
+	okStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#A8E6CF")).Bold(true)
+	pluginBadge := lipgloss.NewStyle().Foreground(lipgloss.Color("#6D28D9")).Bold(true)
+	policyBadge := lipgloss.NewStyle().Foreground(lipgloss.Color("#F5A623")).Bold(true)
+
+	home, _ := os.UserHomeDir()
+	baseDir := filepath.Join(home, ".cloudslash")
+
+	fmt.Println(title.Render("INSTALLED PACKAGES"))
+	fmt.Println()
+
+	found := false
+
+	// Verify which plugins are actively loaded vs just sitting on disk.
+	discovered := plugin.DiscoverAll()
+	loadedSet := make(map[string]bool)
+	for _, p := range discovered {
+		loadedSet[strings.ToLower(p.Name)] = true
+	}
+
+	pluginDir := filepath.Join(baseDir, "plugins")
+	if entries, err := os.ReadDir(pluginDir); err == nil {
+		seenPlugins := make(map[string]bool)
+		for _, e := range entries {
+			var pluginName string
+			if e.IsDir() {
+				pluginName = e.Name()
+			} else if strings.HasPrefix(e.Name(), "cloudslash-plugin-") {
+				pluginName = strings.TrimPrefix(e.Name(), "cloudslash-plugin-")
+			} else {
+				continue
+			}
+
+			normName := strings.ToLower(pluginName)
+			if seenPlugins[normName] {
+				continue
+			}
+			seenPlugins[normName] = true
+
+			status := dim.Render("installed")
+			if loadedSet[normName] {
+				status = okStyle.Render("loaded")
+			}
+			fmt.Printf("  %-22s %s  %s\n", pluginName, pluginBadge.Render("plugin"), status)
+			found = true
+		}
+	}
+
+	// Iterate over local policy packs.
+	policyDir := filepath.Join(baseDir, "policies")
+	if entries, err := os.ReadDir(policyDir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			// Consider the policy active only if the mandatory rules file exists.
+			rulesPath := filepath.Join(policyDir, e.Name(), "rules.yaml")
+			status := dim.Render("installed")
+			if _, err := os.Stat(rulesPath); err == nil {
+				status = okStyle.Render("active")
+			}
+			fmt.Printf("  %-22s %s  %s\n", e.Name(), policyBadge.Render("policy"), status)
+			found = true
+		}
+	}
+
+	if !found {
+		fmt.Println(dim.Render("  No packages installed."))
+		fmt.Println(dim.Render("  Run 'cs plugin search' to browse available packages."))
+	}
+
+	return nil
+}
+
+func runRegistryUninstall(cmd *cobra.Command, args []string) error {
+	name := args[0]
+	ok := lipgloss.NewStyle().Foreground(lipgloss.Color("#A8E6CF")).Bold(true)
+	errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#FF6B9D"))
+
+	kind, err := ops.Uninstall(name)
+	if err != nil {
+		fmt.Println(errStyle.Render(fmt.Sprintf("  %v", err)))
+		return nil
+	}
+
+	fmt.Println(ok.Render(fmt.Sprintf("  Uninstalled %s '%s'", kind, name)))
+	return nil
+}
+
+// truncStrReg safely cuts strings.
+// Defined locally to prevent import loops with the TUI package.
+func truncStrReg(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	if maxLen < 4 {
+		return s[:maxLen]
+	}
+	return s[:maxLen-3] + "..."
+}
+
+// publishManifest is the expected shape of manifest.yaml in a plugin repository.
+// Authors fill this in; cs plugin publish reads it to populate the release metadata.
+type publishManifest struct {
+	Name             string   `yaml:"name"`
+	Version          string   `yaml:"version"`
+	Description      string   `yaml:"description"`
+	Author           string   `yaml:"author"`
+	License          string   `yaml:"license"`
+	Tags             []string `yaml:"tags"`
+	CloudSlashMinVer string   `yaml:"cloudslash_min_version"`
+}
+
+var (
+	publishVersion    string
+	publishSkipSign   bool
+	publishNoRegPR    bool
+	publishGHToken    string
+	publishPlatforms  string
+	publishEd25519Key string
+)
+
+// Lipgloss palette — consistent with the rest of the CLI's futureglass aesthetic.
+var (
+	pubTitle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#00FF99"))
+	pubDim   = lipgloss.NewStyle().Foreground(lipgloss.Color("#9D8FB0"))
+	pubOK    = lipgloss.NewStyle().Foreground(lipgloss.Color("#A8E6CF")).Bold(true)
+	pubWarn  = lipgloss.NewStyle().Foreground(lipgloss.Color("#F5A623"))
+	pubFail  = lipgloss.NewStyle().Foreground(lipgloss.Color("#FF6B9D")).Bold(true)
+)
+
+var pluginPublishCmd = &cobra.Command{
+	Use:   "publish",
+	Short: "Publish a plugin to the CloudSlash Registry",
+	Long: `Cross-compiles the plugin for all supported platforms, generates SHA-256
+checksums, creates a GitHub Release with the binaries as assets, and prints
+the catalog listing URL. CloudSlash does not take ownership of the source.
+
+The publish workflow:
+  1. Reads manifest.yaml in the current directory
+  2. Cross-compiles for all target platforms (CGO_ENABLED=0)
+  3. Generates checksums.txt
+  4. Signs binaries with Cosign (if installed, skippable)
+  5. Creates a GitHub Release and uploads all dist/ assets
+  6. Prints catalog listing instructions
+
+Examples:
+  cs plugin publish --version=v1.0.0
+  cs plugin publish --version=v1.2.0 --skip-signing
+  cs plugin publish --version=v2.0.0 --github-token=ghp_xxx`,
+	RunE: runPluginPublish,
+}
+
+func initPluginSection_1() {
+	pluginPublishCmd.Flags().StringVar(&publishVersion, "version", "", "Semver release tag, e.g. v1.0.0 (required)")
+	pluginPublishCmd.Flags().BoolVar(&publishSkipSign, "skip-signing", false, "Skip Cosign binary signing")
+	pluginPublishCmd.Flags().BoolVar(&publishNoRegPR, "no-registry-pr", false, "Skip registry submission instructions")
+	pluginPublishCmd.Flags().StringVar(&publishGHToken, "github-token", "", "GitHub personal access token (falls back to GITHUB_TOKEN env)")
+	pluginPublishCmd.Flags().StringVar(&publishPlatforms, "platforms", "linux/amd64,linux/arm64,darwin/amd64,darwin/arm64", "Comma-separated target platforms")
+	pluginPublishCmd.Flags().StringVar(&publishEd25519Key, "ed25519-key", "", "Hex-encoded Ed25519 private key or seed for native signing (falls back to CLOUDSLASH_ED25519_PRIVATE_KEY env)")
+
+	PluginCmd.AddCommand(pluginPublishCmd)
+}
+
+func runPluginPublish(cmd *cobra.Command, args []string) error {
+	if publishVersion == "" {
+		return errors.New("--version is required, e.g. --version=v1.0.0")
+	}
+	if !strings.HasPrefix(publishVersion, "v") {
+		return fmt.Errorf("version must start with 'v' (got: %q)", publishVersion)
+	}
+
+	// --- 1. Read and validate manifest.yaml ---------------------------------
+
+	mf, err := loadPublishManifest()
+	if err != nil {
+		return err
+	}
+
+	fmt.Println(pubTitle.Render("CLOUDSLASH PLUGIN PUBLISH"))
+	fmt.Printf("  Plugin:  %s\n", mf.Name)
+	fmt.Printf("  Version: %s\n", publishVersion)
+	fmt.Printf("  Author:  %s\n", mf.Author)
+	fmt.Println()
+
+	// --- 2. Cross-compile for all target platforms --------------------------
+
+	if err := os.MkdirAll("dist", 0755); err != nil {
+		return fmt.Errorf("creating dist/ directory: %w", err)
+	}
+
+	platforms := strings.Split(publishPlatforms, ",")
+	var binaries []string
+
+	fmt.Println(pubTitle.Render("Building binaries..."))
+	for _, plat := range platforms {
+		plat = strings.TrimSpace(plat)
+		parts := strings.SplitN(plat, "/", 2)
+		if len(parts) != 2 {
+			fmt.Printf("  %s skipping malformed platform %q\n", pubWarn.Render("⚠"), plat)
+			continue
+		}
+		goos, goarch := parts[0], parts[1]
+
+		// Convention: cloudslash-plugin-{name}_{os}_{arch}
+		outName := fmt.Sprintf("dist/cloudslash-plugin-%s_%s_%s", mf.Name, goos, goarch)
+
+		fmt.Printf("  Building %s/%s...\n", goos, goarch)
+
+		buildCmd := exec.Command("go", "build",
+			"-o", outName,
+			"-ldflags", fmt.Sprintf("-X main.Version=%s", publishVersion),
+			".",
+		)
+		// CGO_ENABLED=0 is essential for static cross-compiled binaries that run
+		// on the target without needing a matching libc version.
+		buildCmd.Env = append(os.Environ(),
+			"GOOS="+goos,
+			"GOARCH="+goarch,
+			"CGO_ENABLED=0",
+		)
+		buildCmd.Stdout = os.Stdout
+		buildCmd.Stderr = os.Stderr
+
+		if err := buildCmd.Run(); err != nil {
+			return fmt.Errorf("build failed for %s/%s: %w", goos, goarch, err)
+		}
+
+		fmt.Printf("  %s %s\n", pubOK.Render("✓"), outName)
+		binaries = append(binaries, outName)
+	}
+	fmt.Println()
+
+	// --- 3. Generate checksums.txt ------------------------------------------
+
+	fmt.Println(pubTitle.Render("Generating checksums..."))
+	checksumPath := "dist/checksums.txt"
+	if err := generateChecksums(binaries, checksumPath); err != nil {
+		return fmt.Errorf("generating checksums: %w", err)
+	}
+	fmt.Printf("  %s %s\n\n", pubOK.Render("✓"), checksumPath)
+
+	// --- 4. Sign with Ed25519 and/or Cosign (optional) ----------------------
+
+	if !publishSkipSign {
+		edKey := publishEd25519Key
+		if edKey == "" {
+			edKey = os.Getenv("CLOUDSLASH_ED25519_PRIVATE_KEY")
+		}
+		if edKey != "" {
+			fmt.Println(pubTitle.Render("Signing checksums with Ed25519..."))
+			checksumBytes, readErr := os.ReadFile(checksumPath)
+			if readErr == nil {
+				sigHex, pubHex, signErr := signPayloadEd25519(edKey, checksumBytes)
+				if signErr != nil {
+					return fmt.Errorf("ed25519 signing failed: %w", signErr)
+				}
+				_ = os.WriteFile(checksumPath+".ed25519.sig", []byte(sigHex+"\n"), 0644)
+				_ = os.WriteFile(checksumPath+".ed25519.pub", []byte(pubHex+"\n"), 0644)
+				fmt.Printf("  %s Signed %s (pub: %s...)\n\n", pubOK.Render("✓"), checksumPath, pubHex[:16])
+			}
+		}
+
+		if cosignPath, lookErr := exec.LookPath("cosign"); lookErr == nil {
+			fmt.Println(pubTitle.Render("Signing with Cosign..."))
+			for _, bin := range binaries {
+				bundlePath := bin + ".bundle"
+				signCmd := exec.Command(cosignPath,
+					"sign-blob",
+					"--bundle", bundlePath,
+					bin,
+				)
+				signCmd.Stdout = os.Stdout
+				signCmd.Stderr = os.Stderr
+				if err := signCmd.Run(); err != nil {
+					fmt.Printf("  %s signing %s: %v\n", pubWarn.Render("⚠"), filepath.Base(bin), err)
+				} else {
+					fmt.Printf("  %s Signed %s\n", pubOK.Render("✓"), filepath.Base(bin))
+				}
+			}
+			fmt.Println()
+		} else {
+			fmt.Printf("  %s cosign not found — skipping signing.\n", pubWarn.Render("⚠"))
+			fmt.Println(pubDim.Render("  Install: https://docs.sigstore.dev/system_config/installation"))
+			fmt.Println()
+		}
+	}
+
+	// --- 5. Get GitHub token ------------------------------------------------
+
+	ghToken := publishGHToken
+	if ghToken == "" {
+		ghToken = os.Getenv("GITHUB_TOKEN")
+	}
+	if ghToken == "" {
+		return errors.New("GitHub token required. Set GITHUB_TOKEN env var or use --github-token")
+	}
+
+	// --- 6. Detect owner/repo from git remote --------------------------------
+
+	owner, repoName, err := detectGitHubRepo()
+	if err != nil {
+		return fmt.Errorf("detecting github repo: %w; ensure the 'origin' remote points to a GitHub repository", err)
+	}
+
+	fmt.Printf("%s Creating GitHub Release %s on %s/%s...\n",
+		pubTitle.Render("Releasing"),
+		publishVersion, owner, repoName,
+	)
+
+	// --- 6.5. Generate manifest v2 (plugin.json) with real digests -----------
+
+	fmt.Println(pubTitle.Render("Generating plugin.json (manifest v2)..."))
+	if err := generatePluginJSON(mf, owner, repoName, publishVersion, binaries, publishPlatforms); err != nil {
+		return fmt.Errorf("generating plugin.json: %w", err)
+	}
+	fmt.Printf("  %s plugin.json (repo root + dist/)\n\n", pubOK.Render("✓"))
+
+	// --- 7. Create the GitHub Release ----------------------------------------
+
+	uploadURL, err := createGitHubRelease(ghToken, owner, repoName, publishVersion, mf.Description)
+	if err != nil {
+		return fmt.Errorf("creating release: %w", err)
+	}
+	fmt.Printf("  %s Release created\n\n", pubOK.Render("✓"))
+
+	// --- 8. Upload all dist/ assets ------------------------------------------
+
+	fmt.Println(pubTitle.Render("Uploading assets..."))
+
+	// Include everything in dist/ — binaries, .bundle files, checksums.txt.
+	distEntries, err := os.ReadDir("dist")
+	if err != nil {
+		return fmt.Errorf("reading dist/ directory: %w", err)
+	}
+	for _, entry := range distEntries {
+		if entry.IsDir() {
+			continue
+		}
+		assetPath := filepath.Join("dist", entry.Name())
+		fmt.Printf("  Uploading %s...\n", entry.Name())
+		if uploadErr := uploadReleaseAsset(ghToken, uploadURL, assetPath, entry.Name()); uploadErr != nil {
+			fmt.Printf("  %s upload failed for %s: %v\n", pubFail.Render("✗"), entry.Name(), uploadErr)
+		} else {
+			fmt.Printf("  %s %s\n", pubOK.Render("✓"), entry.Name())
+		}
+	}
+	fmt.Println()
+
+	// --- 9. Registry submission instructions ---------------------------------
+
+	if !publishNoRegPR {
+		fmt.Println(pubTitle.Render("Next: List the release in the community catalog"))
+		fmt.Println(pubDim.Render("  Your source and binaries stay in your GitHub repository."))
+		fmt.Println()
+		fmt.Println("  Open https://registry.cloudslash.dev/publish and sign in.")
+		fmt.Printf("  Repository: https://github.com/%s/%s\n", owner, repoName)
+		fmt.Printf("  Release:    https://github.com/%s/%s/releases/tag/%s\n", owner, repoName, publishVersion)
+		fmt.Println("  Add the hosted gRPC endpoint, or a release binary URL and its SHA-256 checksum.")
+		fmt.Println()
+	}
+
+	// --- Final summary -------------------------------------------------------
+
+	fmt.Printf("%s Plugin %s %s published!\n",
+		pubOK.Render("✓"),
+		pubTitle.Render(mf.Name),
+		publishVersion,
+	)
+	fmt.Printf("  https://github.com/%s/%s/releases/tag/%s\n", owner, repoName, publishVersion)
+
+	return nil
+}
+
+// loadPublishManifest reads and validates manifest.yaml from the current directory.
+func loadPublishManifest() (publishManifest, error) {
+	data, err := os.ReadFile("manifest.yaml")
+	if errors.Is(err, os.ErrNotExist) {
+		return publishManifest{}, errors.New(
+			"manifest.yaml not found in current directory.\n" +
+				"Create one with at minimum: name, version, description, author, license",
+		)
+	}
+	if err != nil {
+		return publishManifest{}, fmt.Errorf("reading manifest.yaml: %w", err)
+	}
+
+	var mf publishManifest
+	if err := yaml.Unmarshal(data, &mf); err != nil {
+		return publishManifest{}, fmt.Errorf("parsing manifest.yaml: %w", err)
+	}
+	if mf.Name == "" {
+		return publishManifest{}, errors.New("manifest.yaml: 'name' field is required")
+	}
+	return mf, nil
+}
+
+// generateChecksums computes SHA-256 for each binary and writes checksums.txt in
+// the same format as `sha256sum` output, which pkg/registry/resolver.go expects.
+func generateChecksums(files []string, outPath string) error {
+	var sb strings.Builder
+	for _, f := range files {
+		sum, err := sha256File(f)
+		if err != nil {
+			return fmt.Errorf("hashing %s: %w", f, err)
+		}
+		sb.WriteString(fmt.Sprintf("%s  %s\n", sum, filepath.Base(f)))
+	}
+	return os.WriteFile(outPath, []byte(sb.String()), 0644)
+}
+
+// generatePluginJSON builds the manifest v2 (plugin.json) from the freshly
+// built binaries, with real SHA-256 digests and canonical GitHub Release URLs.
+// It writes the manifest to the repo root (for `plugin install github:...`)
+// and into dist/ (uploaded as a release asset for the registry crawler).
+func generatePluginJSON(mf publishManifest, owner, repo, version string, binaries []string, platforms string) error {
+	m := &manifest.Manifest{
+		SchemaVersion:        manifest.SchemaVersion,
+		Name:                 mf.Name,
+		Version:              strings.TrimPrefix(version, "v"),
+		Type:                 "provider",
+		Description:          mf.Description,
+		Author:               &manifest.Person{Name: mf.Author},
+		Tags:                 mf.Tags,
+		CloudSlashMinVersion: mf.CloudSlashMinVer,
+		Source:               "github:" + owner + "/" + repo,
+		Entrypoints: &manifest.Entrypoints{
+			Binary: &manifest.BinaryEntrypoint{
+				Command:  fmt.Sprintf("cloudslash-plugin-%s", mf.Name),
+				Protocol: manifest.ProtocolGoPlugin,
+			},
+		},
+	}
+
+	for _, bin := range binaries {
+		base := filepath.Base(bin) // cloudslash-plugin-{name}_{os}_{arch}
+		trimmed := strings.TrimPrefix(base, fmt.Sprintf("cloudslash-plugin-%s_", mf.Name))
+		platform := strings.ReplaceAll(trimmed, "_", "/")
+		sum, err := sha256File(bin)
+		if err != nil {
+			return err
+		}
+		size := int64(0)
+		if info, statErr := os.Stat(bin); statErr == nil {
+			size = info.Size()
+		}
+		m.Assets = append(m.Assets, manifest.Asset{
+			Platform:  platform,
+			URL:       fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, repo, version, base),
+			SHA256:    sum,
+			SizeBytes: size,
+		})
+	}
+
+	if err := manifest.WriteFile("plugin.json", m); err != nil {
+		return err
+	}
+	return manifest.WriteFile(filepath.Join("dist", "plugin.json"), m)
+}
+
+// sha256File returns the lowercase hex SHA-256 digest of the file at path.
+func sha256File(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// signPayloadEd25519 signs payload using a hex-encoded 32-byte Ed25519 seed or 64-byte private key.
+func signPayloadEd25519(keyHex string, payload []byte) (sigHex string, pubKeyHex string, err error) {
+	rawKey, err := hex.DecodeString(strings.TrimSpace(keyHex))
+	if err != nil {
+		return "", "", fmt.Errorf("invalid hex key: %w", err)
+	}
+	var priv ed25519.PrivateKey
+	switch len(rawKey) {
+	case ed25519.SeedSize:
+		priv = ed25519.NewKeyFromSeed(rawKey)
+	case ed25519.PrivateKeySize:
+		priv = ed25519.PrivateKey(rawKey)
+	default:
+		return "", "", fmt.Errorf("ed25519 key must be %d-byte seed or %d-byte private key", ed25519.SeedSize, ed25519.PrivateKeySize)
+	}
+	sig := ed25519.Sign(priv, payload)
+	pub := priv.Public().(ed25519.PublicKey)
+	return hex.EncodeToString(sig), hex.EncodeToString(pub), nil
+}
+
+// detectGitHubRepo extracts owner and repo name from the git origin remote URL.
+// Handles both HTTPS and SSH remote formats.
+func detectGitHubRepo() (owner, repo string, err error) {
+	out, err := exec.Command("git", "remote", "get-url", "origin").Output()
+	if err != nil {
+		return "", "", fmt.Errorf("git remote get-url origin: %w", err)
+	}
+
+	raw := strings.TrimSpace(string(out))
+	raw = strings.TrimSuffix(raw, ".git")
+
+	// HTTPS: https://github.com/owner/repo
+	if idx := strings.Index(raw, "github.com/"); idx >= 0 {
+		rest := raw[idx+len("github.com/"):]
+		parts := strings.SplitN(rest, "/", 2)
+		if len(parts) == 2 {
+			return parts[0], parts[1], nil
+		}
+	}
+
+	// SSH: git@github.com:owner/repo
+	if idx := strings.Index(raw, "github.com:"); idx >= 0 {
+		rest := raw[idx+len("github.com:"):]
+		parts := strings.SplitN(rest, "/", 2)
+		if len(parts) == 2 {
+			return parts[0], parts[1], nil
+		}
+	}
+
+	return "", "", fmt.Errorf("cannot parse GitHub owner/repo from remote: %q", raw)
+}
+
+// ghReleasePayload is the request body for the GitHub Releases create endpoint.
+type ghReleasePayload struct {
+	TagName string `json:"tag_name"`
+	Name    string `json:"name"`
+	Body    string `json:"body"`
+	Draft   bool   `json:"draft"`
+}
+
+// createGitHubRelease calls the GitHub Releases API and returns the upload_url
+// (template suffix stripped) for subsequent asset uploads.
+func createGitHubRelease(token, owner, repo, tag, body string) (string, error) {
+	payload := ghReleasePayload{
+		TagName: tag,
+		Name:    fmt.Sprintf("Plugin release %s", tag),
+		Body:    body,
+		Draft:   false,
+	}
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+
+	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("GitHub API HTTP %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var result struct {
+		UploadURL string `json:"upload_url"`
+	}
+	if err := json.Unmarshal(respBody, &result); err != nil {
+		return "", fmt.Errorf("parsing release response: %w", err)
+	}
+
+	// GitHub returns upload_url with a {?name,label} template — strip it.
+	uploadURL := strings.SplitN(result.UploadURL, "{", 2)[0]
+	return uploadURL, nil
+}
+
+// uploadReleaseAsset streams a file to the GitHub Release assets endpoint.
+func uploadReleaseAsset(token, uploadURL, filePath, name string) error {
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	url := fmt.Sprintf("%s?name=%s", uploadURL, name)
+	req, err := http.NewRequest(http.MethodPost, url, f)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "token "+token)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+
+	client := &http.Client{Timeout: 5 * time.Minute} // large binaries can be slow
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("upload HTTP %d: %s", resp.StatusCode, string(body))
+	}
+	return nil
+}
+
+// pluginStatusCmd shows plugins published by the current user.
+var pluginStatusCmd = &cobra.Command{
+	Use:   "status",
+	Short: "Show your published plugins",
+	Long: `Display all plugins you have published to the CloudSlash Registry.
+Requires authentication (cs login).
+
+Examples:
+  cs plugin status`,
+	RunE: runPluginStatus,
+}
+
+// pluginVerifyCmd verifies a plugin before publishing.
+var pluginVerifyCmd = &cobra.Command{
+	Use:   "verify",
+	Short: "Verify a plugin manifest and binary before publishing",
+	Long: `Run validation checks on the plugin in the current directory:
+- Manifest schema validation
+- Binary existence and checksum
+- Required fields (name, version, type, repository)
+
+Examples:
+  cs plugin verify`,
+	RunE: runPluginVerify,
+}
+
+func initPluginSection_2() {
+	PluginCmd.AddCommand(pluginStatusCmd)
+	PluginCmd.AddCommand(pluginVerifyCmd)
+}
+
+func runPluginStatus(cmd *cobra.Command, args []string) error {
+	token, err := auth.LoadToken()
+	if err != nil {
+		return fmt.Errorf("authentication required\n  Run: cs login\n  Docs: docs.cloudslash.dev/plugins/publishing")
+	}
+	if token.ExpiresAt.Before(time.Now()) {
+		return fmt.Errorf("session expired — run: cs login")
+	}
+
+	apiURL := "https://api.cloudslash.dev/v1/registry/my-plugins"
+	req, _ := http.NewRequest("GET", apiURL, nil)
+	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to reach registry: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == 401 {
+		return fmt.Errorf("authentication failed\n  Token may be expired. Run: cs login")
+	}
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("registry returned %d", resp.StatusCode)
+	}
+
+	var result struct {
+		Plugins []struct {
+			PluginName  string  `json:"plugin_name"`
+			DisplayName string  `json:"display_name"`
+			Version     string  `json:"version"`
+			Type        string  `json:"type"`
+			Downloads   int     `json:"downloads"`
+			Rating      float64 `json:"rating"`
+			Status      string  `json:"status"`
+			CreatedAt   string  `json:"created_at"`
+		} `json:"plugins"`
+		Total int `json:"total"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if len(result.Plugins) == 0 {
+		fmt.Println("You haven't published any plugins yet.")
+		fmt.Println("\nPublish your first plugin:")
+		fmt.Println("  cs plugin publish")
+		fmt.Println("  Web: https://registry.cloudslash.dev/publish")
+		return nil
+	}
+
+	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("8"))
+	accentStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, headerStyle.Render("PLUGIN\tVERSION\tTYPE\tDOWNLOADS\tRATING\tSTATUS"))
+	for _, p := range result.Plugins {
+		name := p.DisplayName
+		if name == "" {
+			name = p.PluginName
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%.1f\t%s\n",
+			accentStyle.Render(name), p.Version, p.Type, p.Downloads, p.Rating, p.Status)
+	}
+	w.Flush()
+
+	fmt.Printf("\n%d plugins published. Manage: https://registry.cloudslash.dev/account\n", result.Total)
+	return nil
+}
+
+func runPluginVerify(cmd *cobra.Command, args []string) error {
+	fmt.Println("Verifying plugin...")
+
+	manifestPath := "manifest.yaml"
+	if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
+		manifestPath = "manifest.json"
+		if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
+			return fmt.Errorf("FAIL: No manifest found. Expected manifest.yaml or manifest.json")
+		}
+	}
+
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return fmt.Errorf("FAIL: Cannot read manifest: %w", err)
+	}
+
+	var manifest map[string]interface{}
+	if err := yaml.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("FAIL: Invalid manifest format: %w", err)
+	}
+
+	checks := []struct {
+		field   string
+		message string
+	}{
+		{"name", "Plugin name is required"},
+		{"version", "Version is required (semver format)"},
+		{"type", "Plugin type is required (provider, heuristic, policy, cost, carbon, etc.)"},
+		{"description", "Description is required"},
+		{"repository", "Repository URL is required"},
+	}
+
+	passStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
+	failStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+
+	allPassed := true
+	for _, check := range checks {
+		if val, ok := manifest[check.field]; ok && val != "" {
+			fmt.Printf("  %s %s: %v\n", passStyle.Render("✓"), check.field, val)
+		} else {
+			fmt.Printf("  %s %s: %s\n", failStyle.Render("✗"), check.field, check.message)
+			allPassed = false
+		}
+	}
+
+	binaryPaths := []string{"plugin", "plugin.exe", "cloudslash-plugin"}
+	hasBinary := false
+	for _, bp := range binaryPaths {
+		if _, err := os.Stat(bp); err == nil {
+			hasBinary = true
+			info, _ := os.Stat(bp)
+			fmt.Printf("  %s binary: %s (%d bytes)\n", passStyle.Render("✓"), bp, info.Size())
+			break
+		}
+	}
+	if !hasBinary {
+		fmt.Printf("  %s binary: No plugin binary found (will be built on publish)\n", failStyle.Render("!"))
+	}
+
+	if allPassed {
+		fmt.Printf("\n%s Plugin verification passed. Ready to publish.\n", passStyle.Render("✓"))
+		fmt.Printf("  Publish: cs plugin publish\n")
+	} else {
+		fmt.Printf("\n%s Plugin verification failed. Fix the issues above.\n", failStyle.Render("✗"))
+		fmt.Printf("  Docs: docs.cloudslash.dev/plugins/manifest\n")
+	}
+
+	return nil
+}

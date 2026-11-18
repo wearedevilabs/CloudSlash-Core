@@ -1,0 +1,22 @@
+# Configuration files (gitignored)
+.cloudslash/
+
+# Output files
+*.json
+*.csv
+*.html
+reports/
+artifacts/
+output/
+
+# Build artifacts
+bin/
+.DS_Store
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

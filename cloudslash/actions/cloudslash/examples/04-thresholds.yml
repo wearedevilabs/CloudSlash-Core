@@ -1,0 +1,36 @@
+name: Example 4 - Cost Threshold Enforcement
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  enforce-cost-thresholds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cloudslash/action@v1
+        id: scan
+        with:
+          compare-to: 'main'
+          threshold-amount: '500'
+          threshold-percent: '10'
+          fail-on-regression: 'true'
+
+      - name: Check cost changes
+        if: steps.scan.outputs.cost-delta != '0.00'
+        run: |
+          COST_DELTA="${{ steps.scan.outputs.cost-delta }}"
+
+          if [ "$(echo "$COST_DELTA > 0" | bc -l)" = "1" ]; then
+            echo "⚠️ Cost increase of \$$COST_DELTA detected"
+            echo "::warning::Significant cost change: $COST_DELTA"
+          else
+            echo "✅ Cost reduction detected"
+          fi
+
+      - name: Fail on regression
+        if: steps.scan.outputs.cost-delta < 0
+        run: |
+          echo "::error::Cost regression detected. Please review infrastructure changes."
+          exit 1

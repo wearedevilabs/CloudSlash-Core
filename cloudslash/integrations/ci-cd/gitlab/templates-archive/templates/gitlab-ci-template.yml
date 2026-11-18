@@ -1,0 +1,405 @@
+# CloudSlash GitLab CI Template
+# ================================================
+# Official template for CloudSlash CI/CD integration
+#
+# Usage:
+#   include:
+#     - local: '.gitlab/templates/gitlab-ci-template.yml'
+#
+# Features:
+#   ✅ Reusable job templates with extends
+#   ✅ Caching for performance (3-5x faster)
+#   ✅ MR comments via GitLab API
+#   ✅ Multi-environment support
+#   ✅ Baseline auto-commit on main
+#   ✅ Drift detection support
+#   ✅ Security best practices
+#   ✅ DOTENV artifact reports
+#
+# Requirements:
+#   - GitLab CI/CD runner with alpine or debian image
+#   - GitLab access token with api scope (for MR comments)
+#   - CloudSlash binary (auto-downloaded to cache)
+#   - Cloud provider credentials (AWS CLI, gcloud, az, etc.)
+#
+# Variables:
+#   CLOUDSLASH_ENVIRONMENT (required): Target environment (dev/staging/prod)
+#   CLOUDSLASH_VERSION (optional): CloudSlash version (default: latest stable)
+#   COST_THRESHOLD_AMOUNT (optional): Cost threshold in USD (default: 100)
+#   COST_THRESHOLD_PERCENT (optional): Percentage threshold (default: 10)
+#   GITLAB_TOKEN (required): GitLab personal access token with api scope
+#   CI_API_V4_URL: GitLab API URL (injected by GitLab)
+#   CI_PROJECT_ID: Project ID (injected by GitLab)
+#
+# Pipeline Stages:
+#   - setup      : Phase 1 - Setup and cache initialization
+#   - scan       : Phase 2 - Cost scanning and drift detection
+#   - notify     : Phase 3 - Post-scan notifications
+#
+# ===================================================================
+
+# ═════════════════════════════════════════════════════════════════
+# PHASE 1: Setup & Cache
+# ═════════════════════════════════════════════════════════════════
+
+# Cache CloudSlash binary to speed up CI (3-5x faster)
+cache:
+  key:
+    files:
+      - .gitlab/templates/gitlab-ci-template.yml
+  paths:
+    - .cloudslash-cache/
+  policy: push-pull
+
+# ═════════════════════════════════════════════════════════════════
+# Common Job Templates
+# ═════════════════════════════════════════════════════════════════
+
+# Base template: Scans the infrastructure and saves results
+# Usage: extends: .cloudslash_scan
+.cloudslash_scan:
+  stage: scan
+  image: alpine:latest
+  before_script:
+    - |
+      set -e
+      echo "📦 Setting up CloudSlash environment..."
+
+      # Install required dependencies
+      apk add --no-cache curl jq bash git
+
+      # Create cache directory
+      mkdir -p .cloudslash-cache
+      cd /tmp
+
+      # Install CloudSlash binary
+      if [ ! -f .cloudslash-cache/cloudslash ]; then
+        echo "🔬 Installing CloudSlash..."
+
+        CACHE_URL="https://github.com/DrSkyle/cloudslash/releases/latest/download/cloudslash-linux-amd64.tar.gz"
+
+        if [ -n "$CLOUDSLASH_VERSION" ] && [ "$CLOUDSLASH_VERSION" != "latest" ]; then
+          CACHE_URL="https://github.com/DrSkyle/cloudslash/releases/download/${CLOUDSLASH_VERSION}/cloudslash-linux-amd64.tar.gz"
+        fi
+
+        if ! curl -fSL --output cloudslash.tar.gz "$CACHE_URL"; then
+          echo "❌ Failed to download CloudSlash"
+          exit 1
+        fi
+
+        # Verify checksum (optional, recommended for production)
+        if command -v shasum >/dev/null 2>&1; then
+          if [ -f cloudslash-linux-amd64.tar.gz.sha256 ]; then
+            if ! tar -tzf cloudslash.tar.gz | head -1 | shasum -a 256 -c cloudslash-linux-amd64.tar.gz.sha256; then
+              echo "❌ Downloaded binary checksum verification failed"
+              exit 1
+            fi
+          fi
+        fi
+
+        tar -xzf cloudslash.tar.gz
+        mv cloudslash .cloudslash-cache/
+        chmod +x .cloudslash-cache/cloudslash
+      fi
+
+      # Add to PATH
+      export PATH="$PWD/.cloudslash-cache:$PATH"
+
+      # Verify installation
+      if ! .cloudslash-cache/cloudslash version; then
+        echo "❌ CloudSlash verification failed"
+        exit 1
+      fi
+
+      echo "✅ CloudSlash installed successfully (version: $(.cloudslash-cache/cloudslash version))"
+      echo "📊 Config file: .cloudslash/config.yaml (if exists)"
+      echo "🗂  Baseline path: .cloudslash/baselines/${CLOUDSLASH_ENVIRONMENT}.json (if exists)"
+
+  after_script:
+    - |
+      # Cleanup temporary files
+      rm -f /tmp/cloudslash.tar.gz
+      echo "✅ Analysis complete"
+
+  artifacts:
+    reports:
+      dotenv: scan.env
+    expire_in: 30 days
+    when: on_success
+
+  error_handler:
+    - |
+      echo "❌ CloudSlash job failed"
+      echo "🚨 Check the logs for details"
+      exit 1
+
+# MR Comment Template: Posts cost summary to merge request
+# Usage: extends: .cloudslash_mr_comment
+.cloudslash_mr_comment:
+  stage: notify
+  image: alpine/curl:latest
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: always
+  script:
+    - |
+      set -e
+      echo "💬 Posting MR comment..."
+
+      # Validate required tokens
+      if [ -z "$GITLAB_TOKEN" ]; then
+        echo "⚠️  GITLAB_TOKEN not set, skipping MR comment"
+        exit 0
+      fi
+
+      # Build basic status
+      if [ "${SCAN_EXIT_CODE:-0}" -eq 0 ]; then
+        COMMENT_HEADER="✅ <strong>CloudSlash Cost Scan Complete</strong>"
+        COLOR="green"
+        RISK=""
+      elif [ "${SCAN_EXIT_CODE:-0}" -eq 1 ]; then
+        COMMENT_HEADER="⚠️ <strong>Cost Regression Detected</strong>"
+        COLOR="red"
+        RISK="| ⚠️  Review cost implications before merging"
+      elif [ "${SCAN_EXIT_CODE:-0}" -eq 2 ]; then
+        COMMENT_HEADER="❌ <strong>Scan Error</strong>"
+        COLOR="red"
+        RISK="| ❌ Check configuration and credentials"
+      else
+        COMMENT_HEADER="❓ <strong>Scan Failed</strong>"
+        COLOR="red"
+        RISK="| ❓ Unable to complete scan"
+      fi
+
+      # Build cost summary
+      if [ -f results.json ]; then
+        CURRENT_COST=$(jq -r '.summary.currentCost // 0' results.json 2>/dev/null || echo "n/a")
+        BASELINE_COST=$(jq -r '.summary.baselineCost // 0' results.json 2>/dev/null || echo "n/a")
+
+        if [ "$CURRENT_COST" == "n/a" ] || [ "$BASELINE_COST" == "n/a" ] || [ "$CURRENT_COST" == "null" ]; then
+          COMMENT_BODY="| | Current: ~$${CURRENT_COST}/day | Baseline: ~$${BASELINE_COST}/day"
+        else
+          DELTA=$(jq -r '.summary.delta // 0' results.json 2>/dev/null || echo "n/a")
+          PERCENT=$(jq -r '.summary.percentChange // 0' results.json 2>/dev/null || echo "n/a")
+
+          if [ "$DELTA" == "n/a" ]; then
+            COMMENT_BODY="| | Current: ~$${CURRENT_COST}/day | Baseline: ~$${BASELINE_COST}/day"
+          else
+            ICON=""
+            if (( $(echo "$PERCENT > 0" | bc -l) )); then
+              ICON="📈"
+              COMMENT_BODY="| | Current ($${CURRENT_COST}/day) | Baseline ($${BASELINE_COST}/day) | Δ ($${DELTA}) | ${PERCENT}%"
+            else
+              ICON="📉"
+              COMMENT_BODY="| | Current ($${CURRENT_COST}/day) | Baseline ($${BASELINE_COST}/day) | Δ ($${DELTA}) | ${PERCENT}%"
+            fi
+          fi
+        fi
+      fi
+
+      # Build full comment
+      SCANNED_ENV="${CLOUDSLASH_ENVIRONMENT:-Environment not set}"
+      FULL_COMMENT="${COMMENT_HEADER}${RISK}\\n\\n**Environment:** ${SCANNED_ENV}\\n${COMMENT_BODY}"
+
+      # Post comment to GitLab MR
+      echo "📤 Posting to GitLab MR ${CI_MERGE_REQUEST_IID}"
+      curl --fail --silent --show-error \
+        --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+        --header "Content-Type: application/json" \
+        --data "{\"body\": \"${FULL_COMMENT}\"}" \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/merge_requests/${CI_MERGE_REQUEST_IID}/notes" \
+        > /dev/null
+
+      if [ $? -eq 0 ]; then
+        echo "✅ MR comment posted successfully"
+      else
+        echo "❌ Failed to post MR comment"
+      fi
+
+  error_handler:
+    - |
+      echo "❌ MR Comment job failed"
+      # Don't fail the pipeline, just skip the notification
+      exit 0
+
+# Baseline Update Template: Updates baseline on main branch
+# Usage: extends: .cloudslash_baseline_update
+.cloudslash_baseline_update:
+  stage: scan
+  image: alpine:latest
+  only:
+    - main
+  variables:
+    GIT_DEPTH: 0
+  before_script:
+    - |
+      set -e
+      echo "🚀 Setting up baseline update..."
+
+      apk add --no-cache curl jq git bash
+      mkdir -p .cloudslash/cache
+      cd /tmp
+
+      # Install CloudSlash
+      if [ ! -f .cloudslash-cache/cloudslash ]; then
+        CACHE_URL="https://github.com/DrSkyle/cloudslash/releases/latest/download/cloudslash-linux-amd64.tar.gz"
+        curl -fSL --output cloudslash.tar.gz "$CACHE_URL"
+        tar -xzf cloudslash.tar.gz
+        mv cloudslash .cloudslash-cache/
+        chmod +x .cloudslash-cache/cloudslash
+      fi
+
+      export PATH="$PWD/.cloudslash-cache:$PATH"
+      .cloudslash-cache/cloudslash version
+      echo "✅ CloudSlash ready"
+
+  script:
+    - |
+      set -e
+      echo "🌐 Scanning ${CLOUDSLASH_ENVIRONMENT} for baseline update..."
+
+      # Determine baseline file path
+      BASELINE_DIR="${CI_PROJECT_DIR}/.cloudslash/baselines"
+      BASELINE_PATH="${BASELINE_DIR}/${CLOUDSLASH_ENVIRONMENT}.json"
+
+      # Create baseline directory
+      mkdir -p "${BASELINE_DIR}"
+
+      # Scan current infrastructure
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment "${CLOUDSLASH_ENVIRONMENT}" \
+        --update-baseline \
+        --baseline-path "${BASELINE_PATH}" \
+        --output json \
+        --output-file baseline-results.json
+
+      SCAN_EXIT_CODE=$?
+
+      # Convert to DOTENV for pipeline variables
+      if [ -f baseline-results.json ]; then
+        BU_CURRENT=$(jq -r '.summary.currentCost // 0' baseline-results.json 2>/dev/null || echo "0")
+        BU_SAVED=$(jq -r '.summary.savedCost // 0' baseline-results.json 2>/dev/null || echo "0")
+        echo "baselines_${CLOUDSLASH_ENVIRONMENT}_cost=${BU_CURRENT}" >> scan.env
+        echo "baselines_${CLOUDSLASH_ENVIRONMENT}_saved=${BU_SAVED}" >> scan.env
+      fi
+
+      echo "📊 Baseline updated: ${BASELINE_PATH}"
+
+  artifacts:
+    reports:
+      dotenv: scan.env
+    paths:
+      - .cloudslash/baselines/
+      - baseline-results.json
+    expire_in: 90 days
+
+# Drift Detection Template: Compares against baseline
+# Usage: extends: .cloudslash_drift_detection
+.cloudslash_drift_detection:
+  stage: scan
+  needs:
+    - job: .cloudslash_scan
+      artifatcts: true
+  variables:
+    # Run every day if environment is 'prod'
+    RUN_DAILY: '${CLOUDSLASH_ENVIRONMENT} == "prod"'
+  rules:
+    - if: $RUN_DAILY == 'true'
+      when: always
+    - if: $CI_PIPELINE_SOURCE == 'schedule'
+      when: always
+  before_script:
+    - |
+      set -e
+      echo "🔍 Setting up drift detection..."
+
+      apk add --no-cache curl jq bash
+      mkdir -p .cloudslash-cache
+      cd /tmp
+
+      # Install CloudSlash
+      if [ ! -f .cloudslash-cache/cloudslash ]; then
+        CACHE_URL="https://github.com/DrSkyle/cloudslash/releases/latest/download/cloudslash-linux-amd64.tar.gz"
+        curl -fSL --output cloudslash.tar.gz "$CACHE_URL"
+        tar -xzf cloudslash.tar.gz
+        mv cloudslash .cloudslash-cache/
+        chmod +x .cloudslash-cache/cloudslash
+      fi
+
+      export PATH="$PWD/.cloudslash-cache:$PATH"
+      .cloudslash-cache/cloudslash version
+      echo "✅ CloudSlash ready"
+
+  script:
+    - |
+      set -e
+      echo "🔍 Detecting drift in ${CLOUDSLASH_ENVIRONMENT}..."
+
+      # Determine baseline file path
+      BASELINE_PATH=".cloudslash/baselines/${CLOUDSLASH_ENVIRONMENT}.json"
+
+      if [ ! -f "${BASELINE_PATH}" ]; then
+        echo "⚠️  Baseline not found, creating one now..."
+        cloudslash scan \
+          --config .cloudslash/config.yaml \
+          --environment "${CLOUDSLASH_ENVIRONMENT}" \
+          --update-baseline \
+          --baseline-path "${BASELINE_PATH}" \
+          --output json \
+          --output-file drift-results.json
+        SCAN_EXIT_CODE=$?
+      else
+        echo "📊 Comparing against baseline: ${BASELINE_PATH}"
+        cloudslash scan \
+          --config .cloudslash/config.yaml \
+          --environment "${CLOUDSLASH_ENVIRONMENT}" \
+          --compare-to-baseline \
+          --baseline-path "${BASELINE_PATH}" \
+          --drift-detection \
+          --output json \
+          --output-file drift-results.json
+        SCAN_EXIT_CODE=$?
+      fi
+
+      # Handle exit codes
+      if [ "${SCAN_EXIT_CODE}" -eq 3 ]; then
+        echo "🚨 Drift detected in ${CLOUDSLASH_ENVIRONMENT}!"
+        echo "⚠️  Your infrastructure has drifted from baseline"
+        echo "💡 Run: cloudslash diff to see what changed"
+        # Exit with code 0 to continue pipeline, but with warning
+        EXIT_CODE=0
+      elif [ "${SCAN_EXIT_CODE}" -eq 0 ]; then
+        echo "✅ No drift detected in ${CLOUDSLASH_ENVIRONMENT}"
+        EXIT_CODE=0
+      elif [ "${SCAN_EXIT_CODE}" -eq 1 ]; then
+        echo "ℹ️  Changes detected in ${CLOUDSLASH_ENVIRONMENT} (approved changes)"
+        EXIT_CODE=0
+      else
+        echo "❌ Drift detection scan failed with exit code ${SCAN_EXIT_CODE}"
+        # Don't fail the pipeline on drift detection
+        EXIT_CODE=0
+      fi
+
+      # Export for usage in later job dependencies
+      echo "scan_exit_code=${EXIT_CODE}" >> scan.env
+
+      # Echo statistics
+      if [ -f drift-results.json ]; then
+        MISMATCHED=$(jq -r '.drift.mismatches // [] | length' drift-results.json 2>/dev/null || echo "0")
+        POTENTIALLY_OKAY=$(jq -r '.drift.potentiallyOkay // [] | length' drift-results.json 2>/dev/null || echo "0")
+        SAFETY_CHECK_PASSED=$(jq -r '.drift.safetyCheckPassed // false' drift-results.json 2>/dev/null || echo "false")
+
+        echo "📊 Drift Report:"
+        echo "   - Mismatches: ${MISMATCHED}"
+        echo "   - Potentially okay: ${POTENTIALLY_OKAY}"
+        echo "   - Safety check: $${SAFETY_CHECK_PASSED}"
+      fi
+
+  artifacts:
+    paths:
+      - drift-results.json
+    reports:
+      dotenv: scan.env
+    expire_in: 90 days

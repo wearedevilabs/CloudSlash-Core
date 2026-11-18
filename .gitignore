@@ -1,0 +1,29 @@
+.aider*
+.slim/deepwork/
+
+# Repo hygiene — never commit
+.DS_Store
+._*
+.env
+*.env
+skills-lock.json
+.agents/
+.kilo/
+_cleanup_review/
+
+# Docs site build inputs/outputs
+docs-site/venv/
+docs-site/site/
+docs-site/.DS_Store
+.wrangler/
+__pycache__/
+*.pyc
+
+# Plugin binaries
+plugins/*/*plugin*
+!plugins/*/*.go
+!plugins/*/*.yaml
+!plugins/*/*.json
+!plugins/*/*.md
+
+

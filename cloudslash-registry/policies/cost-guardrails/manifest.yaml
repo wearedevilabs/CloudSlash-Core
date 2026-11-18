@@ -1,0 +1,7 @@
+name: cost-guardrails
+version: 1.0.0
+type: policy
+author: DrSkyle
+description: Cost governance rules -- block high-spend resources without justification, warn on moderate spend
+tags: [cost, governance, finops]
+cloudslash_min_version: 2.0.0

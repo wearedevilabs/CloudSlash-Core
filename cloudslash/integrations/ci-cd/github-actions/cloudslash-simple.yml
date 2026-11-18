@@ -1,0 +1,91 @@
+# CloudSlash Simple - Basic Cost Scanning Template
+#
+# This is a minimal example for getting started with CloudSlash cost scanning.
+# Copy this file to your repository and customize the configuration.
+#
+# What it does:
+# - Scans your infrastructure on every PR
+# - Posts a simple cost summary comment
+# - Warns (but doesn't block) on cost increases
+#
+# Required secrets:
+# - CLOUDSLASH_API_KEY: Get one at https://cloudslash.io
+
+name: CloudSlash Cost Scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      # Install CloudSlash
+      - name: Setup CloudSlash
+        run: |
+          curl -sSL https://get.cloudslash.io | sh
+          cloudslash version
+      
+      # Configure your cloud provider
+      # (This example uses AWS - configure for Azure/GCP as needed)
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+      
+      # Run the scan
+      - name: Scan infrastructure
+        id: scan
+        run: |
+          cloudslash scan \
+            --output json \
+            --output-file results.json
+        continue-on-error: true
+        env:
+          CLOUDSLASH_API_KEY: ${{ secrets.CLOUDSLASH_API_KEY }}
+      
+      # Post results as PR comment
+      - name: Comment results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            
+            let body = '## ☁️ CloudSlash Cost Scan\n\n';
+            
+            try {
+              const results = JSON.parse(fs.readFileSync('results.json', 'utf8'));
+              const summary = results.summary || {};
+              
+              body += `**Estimated Daily Cost:** $${(summary.totalCost || 0).toFixed(2)}\n\n`;
+              body += `**Resources Found:** ${summary.resourceCount || 0}\n\n`;
+              
+              if (summary.wasteFound) {
+                body += '⚠️ **Waste detected!** Review the full report for optimization opportunities.\n\n';
+              } else {
+                body += '✅ No significant waste detected.\n\n';
+              }
+              
+              body += `[View full report in CloudSlash dashboard](${results.dashboardUrl || 'https://cloudslash.io'})`;
+            } catch (e) {
+              body += '⚠️ Could not parse scan results. Check the workflow logs for details.';
+            }
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });

@@ -1,0 +1,44 @@
+name: Example 2 - PR Cost Analysis
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  cost-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Analyze cost impact
+        uses: cloudslash/action@v1
+        with:
+          compare-to: 'main'
+          environment: ${{ github.event.pull_request.base.ref }}
+          fail-on-regression: 'true'
+
+      - name: Comment on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const delta = '${{ steps.cloudslash.outputs.cost-delta }}';
+            const percent = '${{ steps.cloudslash.outputs.cost-change-percent }}';
+
+            if (delta !== '0.00') {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: `📊 **Cost Analysis**
+
+                💰 **Change:** \$${delta}
+                📈 **Percent:** ${percent}%
+
+                📝 Please justify this cost change in the PR description.`
+              });
+            }

@@ -1,0 +1,29 @@
+namespace graph;
+
+table Property {
+  key: string;
+  value_string: string;
+  value_int: long;
+  value_double: double;
+  value_bool: bool;
+}
+
+table Edge {
+  target_id: long;
+  kind: string;
+  weight: int;
+}
+
+table Node {
+  id: long;
+  crn: string;
+  type: string;
+  properties: [Property];
+  // edges field removed from Node to allow separate storage
+}
+
+table EdgeList {
+  edges: [Edge];
+}
+
+root_type Node;

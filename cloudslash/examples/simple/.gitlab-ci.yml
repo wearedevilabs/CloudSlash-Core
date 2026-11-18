@@ -1,0 +1,139 @@
+# Simple CloudSlash GitLab CI Example
+# =========================================
+# Basic configuration with MR cost scanning
+#
+# This template demonstrates the simplest CloudSlash integration:
+#   - MR cost scanning
+#   - Automatic cache optimization
+#   - GitLab MR comments with results
+#
+# Prerequisites:
+#   - Add this file to your repository as `.gitlab-ci.yml`
+#   - Set up a GitLab Runner with alpine image
+#   - Configure a GitLab personal access token with 'api' scope
+#   - Create .cloudslash/config.yaml for your environment
+#
+# Next Steps:
+#   - Add variables:
+#       - GITLAB_TOKEN (password)
+#       - CLOUDSLASH_ENVIRONMENT (dev/staging/prod)
+#
+# -------------------------------------------------------------------
+
+include:
+  - template: CloudSlash/Cost-Scan.gitlab-ci.yml
+
+variables:
+  # Environment to scan (required)
+  CLOUDSLASH_ENVIRONMENT: dev
+
+  # CloudSlash version (optional, defaults to latest stable)
+  # CLOUDSLASH_VERSION: v2.2.0
+
+  # Cost threshold for regression detection (optional)
+  COST_THRESHOLD_AMOUNT: "100"
+  COST_THRESHOLD_PERCENT: "10"
+
+# Define pipeline stages
+stages:
+  - setup
+  - scan
+  - notify
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 1: Setup
+# ═════════════════════════════════════════════════════════════════
+
+# Setup job: Downloads CloudSlash and sets up cache
+# This job runs once and caches the CloudSlash binary (3-5x faster)
+setup_cache:
+  stage: setup
+  image: alpine:latest
+  before_script:
+    - apk add --no-cache curl jq git
+    - mkdir -p .cloudslash-cache
+
+    # Download CloudSlash and save to cache
+    - |
+      if [ ! -f .cloudslash-cache/cloudslash ]; then
+        echo "🔍 Cache miss, downloading CloudSlash..."
+        cd /tmp
+        curl -fSL --output cloudslash.tar.gz "https://github.com/DrSkyle/cloudslash/releases/latest/download/cloudslash-linux-amd64.tar.gz"
+        tar -xzf cloudslash.tar.gz
+        mv cloudslash .cloudslash-cache/
+        chmod +x .cloudslash-cache/cloudslash
+        echo "✅ CloudStrike binary cached"
+      fi
+
+    # Verify installation
+    - .cloudslash-cache/cloudslash version
+
+  cache:
+    key: cloudslash-binary
+    paths:
+      - .cloudslash-cache/
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 2: Scan
+# ═════════════════════════════════════════════════════════════════
+
+# Cost Scan MR: Analyzes costs for merge requests
+cost_scan_mr:
+  stage: scan
+  extends: .cloudslash_scan
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - |
+      echo "🔍 Running cost scan for merge request..."
+
+      cloudslash scan \
+        --config .cloudslash/config.yaml \
+        --environment ${CLOUDSLASH_ENVIRONMENT} \
+        --compare-to ${CI_MERGE_REQUEST_TARGET_BRANCH_SHA} \
+        --output json \
+        --output-file results.json \
+        --fail-on-regression \
+        --threshold-amount ${COST_THRESHOLD_AMOUNT} \
+        --threshold-percent ${COST_THRESHOLD_PERCENT} \
+        --artifact-path report.csv
+
+  # Store exit code for downstream jobs
+  after_script:
+    - |
+      echo "exit_code=$?" >> scan.env
+      echo "✅ Scan complete"
+
+# Dotenv Report: Exposes CloudSlash results as environment variables
+dotenv_report:
+  stage: scan
+  extends: .cloudslash_scan
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - |
+      # Parse results into DOTENV format
+      if [ -f results.json ]; then
+        CURRENT_COST=$(jq -r '.summary.currentCost // 0' results.json)
+        BASELINE_COST=$(jq -r '.summary.baselineCost // 0' results.json)
+        SAVED_COST=$(jq -r '.summary.savedCost // 0' results.json)
+        SAVED_PERCENT=$(jq -r '.summary.percentChange // 0' results.json)
+
+        echo "cloudslash_current_cost=${CURRENT_COST}" >> scan.env
+        echo "cloudslash_baseline_cost=${BASELINE_COST}" >> scan.env
+        echo "cloudslash_saved_cost=${SAVED_COST}" >> scan.env
+        echo "cloudslash_saved_percent=${SAVED_PERCENT}" >> scan.env
+      fi
+
+  # No script needed, just inherits the artifacts from parent
+
+# ═════════════════════════════════════════════════════════════════
+# Stage 3: Notify
+# ═════════════════════════════════════════════════════════════════
+
+# MR Comment: Posts cost summary to merge request
+mr_comment:
+  stage: notify
+  extends: .cloudslash_mr_comment
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"

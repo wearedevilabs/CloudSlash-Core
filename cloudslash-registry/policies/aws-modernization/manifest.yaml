@@ -1,0 +1,7 @@
+name: aws-modernization
+version: 1.0.0
+type: policy
+author: DrSkyle
+description: Flag previous-generation AWS resources eligible for modernization (t2, m4, gp2)
+tags: [aws, modernization, optimization]
+cloudslash_min_version: 2.0.0

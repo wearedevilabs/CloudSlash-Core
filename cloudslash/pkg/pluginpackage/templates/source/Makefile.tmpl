@@ -1,0 +1,7 @@
+.PHONY: build test metadata
+build:
+	go build -o source-plugin .
+test:
+	go test ./...
+metadata: build
+	./source-plugin --manifest

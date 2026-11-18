@@ -1,0 +1,7 @@
+name: soc2-compliance
+version: 1.0.0
+type: policy
+author: DrSkyle
+description: SOC2 compliance rules -- require owner tags, block public S3, flag unrestricted security groups
+tags: [security, compliance, soc2, aws]
+cloudslash_min_version: 2.0.0

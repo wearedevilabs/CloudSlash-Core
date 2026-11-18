@@ -1,0 +1,76 @@
+# CloudSlash CI/CD Integration Tests - Docker Compose
+
+# Test infrastructure helper for local development
+version: '3.8'
+
+services:
+  # Self-hosted test runner
+  runner:
+    image: golang:1.21
+    container_name: cloudslash-tests-runner
+    working_dir: /workspace
+    volumes:
+      - ../..:/workspace
+      - go-cache:/go/pkg/mod
+    environment:
+      - MOCK_SEED=12345
+      - CLOUDSLASH_VERSION=latest
+    command: >
+      sh -c "
+        echo 'Installing dependencies...'
+        go mod download
+        echo 'Building CloudSlash...'
+        go build -o cloudslash ./cmd/cloudslash-cli
+        echo 'Running integration tests...'
+        ./tests/integration/ci-cd/run.sh --all
+
+      "
+    networks:
+      - test-network
+    stdin_open: true
+    tty: true
+
+  # Mock provider server
+  mock-provider:
+    image: cloudslash/mock-provider:latest
+    container_name: cloudslash-mock-provider
+    ports:
+      - "8081:8080"
+    environment:
+      - SEED=${MOCK_SEED:-12345}
+      - RESOURCE_COUNT=100
+    networks:
+      - test-network)
+
+  # Test instrumentation
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: cloudslash-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+    networks:
+      - test-network
+
+  # Alert manager
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: cloudslash-alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+    networks:
+      - test-network
+
+networks:
+  test-network:
+    driver: bridge
+
+volumes:
+  go-cache:

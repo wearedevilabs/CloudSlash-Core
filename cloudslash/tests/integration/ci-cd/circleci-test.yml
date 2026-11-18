@@ -1,0 +1,253 @@
+# CircleCI Tests
+
+version: 2.1
+
+orbs:
+  go: circleci/go@1.6.0
+
+# Parameterized jobs for generator
+parameters:
+  scenario:
+    type: string
+    default: "happy-path"
+  expected_exit_code:
+    type: integer
+    default: 0
+
+jobs:
+  # Test scenarios for CI/CD integration
+  run-integration-test:
+    docker:
+      - image: cimg/go:1.21
+    resource_class: medium
+    steps:
+      - checkout
+
+      - run:
+          name: Build CloudSlash CLI
+          command: |
+            go build -o cloudslash ./cmd/cloudslash-cli
+            echo "CloudSlash CLI built successfully"
+
+      - run:
+          name: Create artifacts directory
+          command: |
+            mkdir -p ./tests/integration/ci-cd/artifacts/${CIRCLE_JOB}
+
+      - run:
+          name: Run CloudSlash scan
+          command: |
+            echo "Running $CIRCLE_JOB scenario..."
+
+            case $CIRCLE_JOB in
+              happy-path)
+                ./cloudslash scan \
+                  --tfstate ./tests/integration/ci-cd/fixtures/minimal-resources.tfstate \
+                  --region us-east-1 \
+                  --output-dir ./tests/integration/ci-cd/artifacts/$CIRCLE_JOB \
+                  --json
+                ;;
+              cost-increase)
+                ./cloudslash scan \
+                  --tfstate ./tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                  --region us-east-1 \
+                  --baseline ./tests/integration/ci-cd/fixtures/baseline.tfstate \
+                  --cost-threshold 2000 \
+                  --output-dir ./tests/integration/ci-cd/artifacts/$CIRCLE_JOB \
+                  --json
+                ;;
+              config-error)
+                ./cloudslash scan \
+                  --tfstate ./tests/integration/ci-cd/fixtures/invalid-config.yaml \
+                  --region us-east-1
+                ;;
+              drift-detected)
+                ./cloudslash scan \
+                  --tfstate ./tests/integration/ci-cd/fixtures/drift.tfstate \
+                  --baseline ./tests/integration/ci-cd/fixtures/baseline.tfstate \
+                  --output-dir ./tests/integration/ci-cd/artifacts/$CIRCLE_JOB \
+                  --json
+                ;;
+              partial-data)
+                ./cloudslash scan \
+                  --tfstate ./tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                  --region us-east-1 \
+                  --output-dir ./tests/integration/ci-cd/artifacts/$CIRCLE_JOB \
+                  --json
+                ;;
+            esac
+
+            EXIT_CODE=$?
+            echo "Exit code: $EXIT_CODE"
+            echo "Expected exit code: $PARAMETER_expected_exit_code"
+            echo "$CIRCLE_JOB=$EXIT_CODE" >> test_results.txt
+
+            if [ "$EXIT_CODE" -eq $PARAMETER_expected_exit_code ]; then
+              echo "✓ Exit code matches expected"
+              exit 0
+            else
+              echo "✗ Exit code mismatch"
+              exit 1
+            fi
+        environment:
+          PARAMETER_expected_exit_code: << pipeline.parameters.expected_exit_code >>
+
+      - store_artifacts:
+          path: ./tests/integration/ci-cd/artifacts
+          destination: artifacts
+
+      - store_test_results:
+          path: ./test_results.txt
+
+  # Parallel execution for all scenarios
+  parallel-tests:
+    docker:
+      - image: cimg/go:1.21
+    resource_class: medium
+    parallelism: 5
+    steps:
+      - checkout
+
+      - run:
+          name: Build CloudSlash CLI
+          command: |
+            go build -o cloudslash ./cmd/cloudslash-cli
+
+      - run:
+          name: Create artifacts directory
+          command: |
+            mkdir -p ./tests/integration/ci-cd/artifacts
+
+      - run:
+          name: Run all scenarios in parallel
+          command: |
+            for scenario in happy-path cost-increase config-error drift-detected partial-data; do
+              echo "Starting $scenario..."
+
+              case $scenario in
+                happy-path)
+                  ./cloudslash scan \
+                    --tfstate ./tests/integration/ci-cd/fixtures/minimal-resources.tfstate \
+                    --region us-east-1 \
+                    --output-dir ./tests/integration/ci-cd/artifacts/$scenario \
+                    --json
+                  ;;
+                cost-increase)
+                  ./cloudslash scan \
+                    --tfstate ./tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                    --region us-east-1 \
+                    --baseline ./tests/integration/ci-cd/fixtures/baseline.tfstate \
+                    --cost-threshold 2000 \
+                    --output-dir ./tests/integration/ci-cd/artifacts/$scenario \
+                    --json
+                  ;;
+                config-error)
+                  ./cloudslash scan \
+                    --tfstate ./tests/integration/ci-cd/fixtures/invalid-config.yaml \
+                    --region us-east-1
+                  ;;
+                drift-detected)
+                  ./cloudslash scan \
+                    --tfstate ./tests/integration/ci-cd/fixtures/drift.tfstate \
+                    --baseline ./tests/integration/ci-cd/fixtures/baseline.tfstate \
+                    --output-dir ./tests/integration/ci-cd/artifacts/$scenario \
+                    --json
+                  ;;
+                partial-data)
+                  ./cloudslash scan \
+                    --tfstate ./tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                    --region us-east-1 \
+                    --output-dir ./tests/integration/ci-cd/artifacts/$scenario \
+                    --json
+                  ;;
+              esac
+
+              EXIT_CODE=$?
+              echo "$scenario=$EXIT_CODE" >> test_results.txt
+            done
+
+            echo "## CircleCI Integration Test Results" >> test-report.md
+            echo "" >> test-report.md
+            cat test_results.txt | while read line; do
+              scenario=$(echo $line | cut -d= -f1)
+              exit_code=$(echo $line | cut -d= -f2)
+              echo "- [$scenario: $exit_code](artifacts/$scenario/)" >> test-report.md
+            done
+
+      - store_artifacts:
+          path: ./tests/integration/ci-cd/artifacts
+          destination: artifacts
+
+      - store_test_results:
+          path: ./test-report.md
+
+      - store_artifacts:
+          path: ./test-report.md
+          destination: test-report.md
+
+# Workflow definitions
+workflows:
+  # Main workflow for CI/CD integration tests
+  ci-cd-tests:
+    unless: << pipeline.parameters.skip_tests >>
+    jobs:
+      # Run all scenarios in parallel
+      - parallel-tests:
+          filters:
+            branches:
+              only:
+                - main
+                - develop
+                - /pull\/.*/
+
+      # Generate report
+      - run-report:
+          requires:
+            - parallel-tests
+          filters:
+            branches:
+              only:
+                - main
+                - develop
+
+  # Scheduled workflow for nightly tests
+  nightly-tests:
+    triggers:
+      - schedule:
+          cron: "0 2 * * *"
+          filters:
+            branches:
+              only:
+                - main
+    jobs:
+      - parallel-tests:
+          name: Nightly Test
+
+  # Parameterized workflow for specific scenarios
+  scenario-test:
+    parameters:
+      scenario:
+        type: string
+      expected_exit_code:
+        type: integer
+    jobs:
+      - run-integration-test:
+          name: "<< parameters.scenario >>"
+          parameters:
+            expected_exit_code: << parameters.expected_exit_code >>
+
+  # GitHub Actions tests (CircleCI as runner)
+  github-actions-tests:
+    jobs:
+      - run-integration-test:
+          name: github-actions-test
+          filters:
+            branches:
+              only:
+                - main
+
+# Parameter definitions
+parameters:
+  skip_tests:
+    type: boolean
+    default: false

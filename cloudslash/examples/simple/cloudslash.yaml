@@ -1,0 +1,18 @@
+# CloudSlash Simple Single-Account Configuration
+
+policy:
+  fail_on: "critical"
+  cost_threshold_monthly: 1000.00
+
+heuristics:
+  unattached_ebs: true
+  idle_rds_days: 14
+  oversized_compute: true
+  unattached_elastic_ips: true
+
+parallel:
+  enabled: true
+  max_concurrency: 4
+  retry_attempts: 2
+
+required_tags: "Environment"

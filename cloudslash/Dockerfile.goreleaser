@@ -1,0 +1,28 @@
+FROM alpine:3.19
+
+# Install ca-certificates for TLS and tzdata for timezone support
+RUN apk --no-cache add ca-certificates tzdata && \
+    adduser -D -s /bin/sh cloudslash
+
+WORKDIR /app
+
+# Copy all binaries built by goreleaser
+COPY cloudslash .
+COPY cloudslash-plugin-aws .
+COPY cloudslash-plugin-azure .
+COPY cloudslash-plugin-gcp .
+
+# Set ownership
+RUN chown cloudslash:cloudslash /app/*
+
+USER cloudslash
+
+# Default cache dir inside container
+ENV XDG_CACHE_HOME=/home/cloudslash/.cache
+
+# Health check — validate binary is working
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD ./cloudslash version || exit 1
+
+ENTRYPOINT ["./cloudslash"]
+CMD ["--help"]

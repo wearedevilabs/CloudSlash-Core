@@ -1,0 +1,69 @@
+package source
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "strings"
+ "testing"
+ "time"
+
+ v3 "github.com/DrSkyle/cloudslash-plugin-sdk/shared/v3"
+)
+
+func request() v3.ScanRequest {
+ return v3.ScanRequest{PluginName: PluginName, ConnectionConfig: json.RawMessage(`{}`), ExpectedEnvelope: v3.Envelope{ProtocolVersion: 3, JobID: "fixture", OrganizationNonce: "fixture-org", PluginDigest: "fixture-plugin", CapabilityName: CapabilityName, CapabilityVersion: Version, InputDigest: "fixture-input"}}
+}
+func final(r v3.ScanRequest, state v3.ResultState) v3.Batch {
+ envelope := r.ExpectedEnvelope; envelope.ObservedAt = time.Now().UTC(); envelope.TraceID = "fixture"
+ return v3.Batch{Envelope: envelope, Final: true, State: state, Coverage: []string{"synthetic-fixture"}}
+}
+func TestUnimplementedNeverReportsSuccess(t *testing.T) {
+ s := New(); emitted := false
+ err := s.Scan(context.Background(), request(), func(v3.Batch) error { emitted = true; return nil })
+ if !errors.Is(err, ErrNotImplemented) || emitted { t.Fatalf("scan must fail closed: %v", err) }
+ _, err = s.Preflight(context.Background(), v3.PreflightRequest{PluginName: PluginName, CapabilityName: CapabilityName, ConnectionConfig: json.RawMessage(`{}`)})
+ if !errors.Is(err, ErrNotImplemented) { t.Fatalf("preflight must fail closed: %v", err) }
+ if err := Capability().Validate(); err != nil { t.Fatal(err) }
+}
+func TestCancellation(t *testing.T) {
+ ctx, cancel := context.WithCancel(context.Background()); cancel()
+ if err := New().Scan(ctx, request(), func(v3.Batch) error { t.Fatal("emitted after cancellation"); return nil }); !errors.Is(err, context.Canceled) { t.Fatal(err) }
+ if _, err := New().Preflight(ctx, v3.PreflightRequest{}); !errors.Is(err, context.Canceled) { t.Fatal(err) }
+}
+func TestBoundedValidatedStream(t *testing.T) {
+ for _, state := range []v3.ResultState{v3.ResultComplete, v3.ResultPartial} {
+  t.Run(string(state), func(t *testing.T) {
+   calls := 0
+   err := New().scan(context.Background(), request(), func(batch v3.Batch) error { calls++; if batch.State != state { t.Fatal("state changed") }; return nil }, func(ctx context.Context, r v3.ScanRequest, emit func(v3.Batch) error) error { return emit(final(r, state)) })
+   if err != nil || calls != 1 { t.Fatalf("stream: calls=%d err=%v", calls, err) }
+  })
+ }
+ for _, kind := range []string{"oversize", "secret", "wrong-binding", "missing-final", "raw-error"} {
+  t.Run(kind, func(t *testing.T) {
+   sent := 0
+   err := New().scan(context.Background(), request(), func(v3.Batch) error { sent++; return nil }, func(ctx context.Context, r v3.ScanRequest, emit func(v3.Batch) error) error {
+    batch := final(r, v3.ResultComplete)
+    switch kind {
+    case "oversize": batch.Diagnostics = []string{strings.Repeat("x", 65<<10)}
+    case "secret": batch.Evidence = []v3.Evidence{{ID: "secret", Source: "fixture", Observation: json.RawMessage(`{"api_key":"private-fixture-value"}`)}}
+    case "wrong-binding": batch.Envelope.JobID = "another-job"
+    case "missing-final": return nil
+    case "raw-error": return errors.New("private-fixture-value")
+    }
+    _ = emit(batch) // Even a collector that ignores validation cannot return success.
+    return nil
+   })
+   if err == nil || sent != 0 || strings.Contains(err.Error(), "private-fixture-value") { t.Fatalf("unsafe stream: sent=%d err=%v", sent, err) }
+  })
+ }
+}
+func TestEmissionErrorAndConcurrencyCancellation(t *testing.T) {
+ want := errors.New("consumer stopped")
+ err := New().scan(context.Background(), request(), func(v3.Batch) error { return want }, func(ctx context.Context, r v3.ScanRequest, emit func(v3.Batch) error) error { return emit(final(r, v3.ResultComplete)) })
+ if !errors.Is(err, want) { t.Fatal(err) }
+ s := New(); for i := 0; i < cap(s.slots); i++ { s.slots <- struct{}{} }
+ ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond); defer cancel()
+ err = s.Scan(ctx, request(), func(v3.Batch) error { t.Fatal("must wait for slot"); return nil })
+ if !errors.Is(err, context.DeadlineExceeded) { t.Fatal(err) }
+}

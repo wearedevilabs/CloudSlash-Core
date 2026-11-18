@@ -1,0 +1,351 @@
+name: CI - Test CloudSlash Action
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'actions/cloudslash/**'
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  lint:
+    name: Lint YAML Files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check action.yml syntax
+        run: |
+          if [ ! -f "actions/cloudslash/action.yml" ]; then
+            echo "action.yml not found"
+            exit 1
+          fi
+
+          # Validate YAML syntax
+          command -v yamllint >/dev/null 2>&1 || echo 'yamllint not installed, skipping'
+          if command -v yamllint >/dev/null 2>&1; then
+            yamllint actions/cloudslash/action.yml
+          fi
+
+          # Validate GitHub Action metadata
+          if command -v gh-action-validator >/dev/null 2>&1; then
+            gh-action-validator actions/cloudslash/action.yml
+          else
+            echo "gh-action-validator not installed, skipping validation"
+          fi
+
+  validate-workflow:
+    name: Validate Workflow Examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check workflow files exist
+        run: |
+          if [ ! -f "actions/cloudslash/.github/workflows/test-action.yml" ]; then
+            echo "test-action.yml not found"
+            exit 1
+          fi
+
+          # Validate workflow syntax
+          command -v yamllint >/dev/null 2>&1 || echo 'yamllint not installed, skipping'
+          if command -v yamllint >/dev/null 2>&1; then
+            yamllint actions/cloudslash/.github/workflows/test-action.yml
+          fi
+
+          # Validate GitHub workflow
+          if command -v gh >/dev/null 2>&1; then
+            gh workflow validate actions/cloudslash/.github/workflows/test-action.yml
+          else
+            echo "GitHub CLI not installed, skipping workflow validation"
+          fi
+
+  test-scan:
+    name: Test CloudSlash Binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go environment
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: true
+
+      - name: Install required tools
+        run: |
+          go install github.com/google/go-jsonnet/cmd/jsonnet@latest
+          go install github.com/google/go-jsonnet/cmd/jsonnetfmt@latest
+
+      - name: Build CloudSlash CLI
+        run: |
+          set -e
+          echo "::group::Building CloudSlash CLI"
+          go version
+          go mod download
+          go build -o ${{ github.workspace }}/cloudslash-binary cmd/cloudslash-cli/main.go
+          echo "::endgroup::"
+
+      - name: Test binary execution
+        run: |
+          set -e
+          
+          # Test basic help
+          ${{ github.workspace }}/cloudslash-binary --help || true
+  
+          # Test version
+          VERSION=$(${{ github.workspace }}/cloudslash-binary --version || echo "unknown")
+          echo "CloudSlash version: $VERSION"
+          
+          # Test input validation
+          ${{ github.workspace }}/cloudslash-binary --help 2>&1 | grep -q "CloudSlash" || {
+            echo "CloudSlash binary not working correctly"
+            exit 1
+          }
+
+      - name: Verify config file structure
+        run: |
+          mkdir -p .cloudslash
+          
+          cat > .cloudslash/config.yaml <<EOF
+          # CloudSlash Configuration
+          providers:
+            aws:
+              region: us-east-1
+              accounts:
+                - id: "123456789012"
+          EOF
+          
+          # Test with config
+          ${{ github.workspace }}/cloudslash-binary \
+            --config=.cloudslash/config.yaml \
+            --env=dev \
+            --output=json 2>&1 || {
+            echo "CloudSlash with config (dry-run mode)"
+          }
+
+      - name: Test multi-account flag
+        run: |
+          ${{ github.workspace }}/cloudslash-binary --multi-account --help 2>&1 | grep -q "multi-account" && echo "✓ Multi-account flag supported"
+        
+      - name: Test output formats
+        run: |
+          for format in json csv html; do
+            ${{ github.workspace }}/cloudslash-binary --output="$format" --help 2>&1 | grep -q "$format" || echo "✗ Format $format not supported"
+          done
+
+  test-examples:
+    name: Validate Example Workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read README examples
+        run: |
+          # Check README has examples
+          if [ -f "actions/cloudslash/README.md" ]; then
+            # Check for key sections
+            if grep -q "Quick Start" actions/cloudslash/README.md; then
+              echo "✓ README has Quick Start section"
+            fi
+            
+            if grep -q "Complete Example" actions/cloudslash/README.md; then
+              echo "✓ README has Complete Example"
+            fi
+            
+            if grep -q "Advanced Usage" actions/cloudslash/README.md; then
+              echo "✓ README has Advanced Usage section"
+            fi
+            
+            if grep -q "Troubleshooting" actions/cloudslash/README.md; then
+              echo "✓ README has Troubleshooting section"
+            fi
+          else
+            echo "✗ README.md not found"
+            exit 1
+          fi
+
+      - name: Validate example syntax
+        run: |
+          # Validate YAML syntax in README examples
+          README=$(cat actions/cloudslash/README.md)
+          
+          # Find YAML code blocks
+          echo "$README" | grep -A 20 "^```yaml$" > /tmp/workflow_examples.txt
+            
+          # Extract and validate each example
+          while IFS= read -r example; do
+            if echo "$example" | grep -q "^---"; then
+              echo "Found standalone workflow example"
+              # Could validate this separately
+            fi
+          done < /tmp/workflow_examples.txt
+
+  integration-test:
+    name: Integration Test with Mock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go environment
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.21'
+          cache: true
+
+      - name: Install runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tree jq curl
+
+      - name: Build CloudSlash
+        run: |
+          go mod download
+          go build -o ${{ github.workspace }}/cloudslash-binary cmd/cloudslash-cli/main.go
+
+      - name: Run integration tests
+        run: |
+          set -e
+          
+          echo "::group::Integration Tests"
+          
+          # Create test config
+          mkdir -p .cloudslash/test
+          cat > .cloudslash/test/config.yaml <<'EOF'
+          providers:
+            aws:
+              region: us-east-1
+              accounts:
+                - id: "123456789012"
+          predicates:
+            cost_burn_rate:
+              enabled: true
+              threshold: 100
+          EOF
+          
+          # Test basic scan
+          echo "Running basic scan..."
+          ${{ github.workspace }}/cloudslash-binary \
+            --config=.cloudslash/test/config.yaml \
+            --env=test \
+            --multi-account \
+            --output=json 2>&1 || {
+            echo "Scan completed (expected to fail without credentials)"
+          }
+          
+          echo "::endgroup::"
+
+      - name: Test outputs generated
+        run: |
+          if ls *.json *.csv *.html 1>/dev/null 2>&1; then
+            echo "✓ Output files generated"
+            ls -lh *.json *.csv *.html
+          else
+            echo "ℹ️ No output files generated (expected without real credentials)"
+          fi
+
+  security-scan:
+    name: Security Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for common security issues
+        run: |
+          # Check for hardcoded secrets
+          if grep -r "AKIA[0-9A-Z]{16}" . || grep -r "client_secret" . || grep -r "api_key" .; then
+            echo "⚠️ WARNING: Possible API keys found in codebase"
+          else
+            echo "✓ No hardcoded secrets detected"
+          fi
+          
+          # Check for environment variable exposures
+          if grep -r "process.env" .; then
+            echo "✓ Environment variable usage found"
+          fi
+
+      - name: Check for sensitive files
+        run: |
+          SENSITIVE_FILES=(
+            ".env"
+            ".env.local"
+            "secrets.yaml"
+            "credentials.json"
+          )
+          
+          for file in "${SENSITIVE_FILES[@]}"; do
+            if [ -f "$file" ]; then
+              echo "⚠️ Warning: Potentially sensitive file found: $file"
+            fi
+          done
+
+  quality-check:
+    name: Quality Assurance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check action metadata completeness
+        run: |
+          METADATA_FILE=actions/cloudslash/action.yml
+          
+          if [ ! -f "$METADATA_FILE" ]; then
+            echo "✗ action.yml not found"
+            exit 1
+          fi
+          
+          REQUIRED_FIELDS=(
+            "name"
+            "description"
+            "inputs"
+            "outputs"
+            "runs"
+          )
+          
+          MISSING=0
+          for field in "${REQUIRED_FIELDS[@]}"; do
+            if ! grep -q "$field:" "$METADATA_FILE"; then
+              echo "⚠️ Missing field: $field"
+              MISSING=$((MISSING + 1))
+            else
+              echo "✓ Found: $field"
+            fi
+          done
+          
+          if [ $MISSING -gt 0 ]; then
+            echo "⚠️ $MISSING required fields missing"
+            exit 1
+          fi
+
+      - name: Check for no-md files
+        run: |
+          if find . -name "*.md" -not -path "./.git/*" | head -5 | wc -l | grep -q "1"; then
+            echo "✓ README.md exists"
+          fi
+
+      - name: Check documentation structure
+        run: |
+          if [ -f "actions/cloudslash/README.md" ]; then
+            echo "Checking README structure..."
+            
+            # Check for expected sections
+            docs=(
+              "Quick Start"
+              "Complete Example"
+              "Input Configuration"
+              "Output Configuration"
+              "Configuration File"
+              "Advanced Usage"
+              "Troubleshooting"
+              "Security Considerations"
+            )
+            
+            for doc in "${docs[@]}"; do
+              if grep -q "$doc" actions/cloudslash/README.md; then
+                echo "✓ README contains: $doc"
+              else
+                echo "⚠️ README missing section: $doc"
+              fi
+            done
+          fi

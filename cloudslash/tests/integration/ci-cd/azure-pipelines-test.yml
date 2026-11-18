@@ -1,0 +1,210 @@
+# Azure Pipelines Integration Tests
+
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+  pull_requests:
+    target:
+      branches:
+        - main
+  schedules:
+    # Nightly at 2 AM UTC
+    - cron: '0 2 * * *'
+    branches:
+      include:
+        - main
+
+# Matrix strategy for parallel execution
+strategy:
+  matrix:
+    scenario:
+      - name: happy-path
+        exitCode: 0
+      - name: cost-increase
+        exitCode: 1
+      - name: config-error
+        exitCode: 2
+      - name: drift-detected
+        exitCode: 3
+      - name: partial-data
+        exitCode: 0
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+jobs:
+  - job: ${{ format('CI_CD_{0}', matrix.scenario.name) }}
+    displayName: 'CI/CD Test - ${{ matrix.scenario.name }}'
+
+    steps:
+      # Checkout code
+      - checkout: self
+        submodules: recursive
+
+      # Set up Go environment
+      - task: GoTool@0
+        inputs:
+          version: '1.21'
+
+      - task: GoModule@0
+        inputs:
+          modPath: './'
+
+      # Install dependencies
+      - script: go mod download
+        displayName: 'Download Go dependencies'
+
+      # Build CloudSlash CLI
+      - script: |
+          go build -o cloudslash ./cmd/cloudslash-cli
+          echo "CloudSlash CLI built successfully"
+        displayName: 'Build CloudSlash CLI'
+
+      # Create output directory
+      - script: |
+          mkdir -p ./tests/integration/ci-cd/artifacts/${{ matrix.scenario.name }}
+          echo "Artifacts directory created"
+        displayName: 'Create artifacts directory'
+
+      # Run CloudSlash scan
+      - script: |
+          echo "Running ${{ matrix.scenario.name }} scenario..."
+          set +e  # Don't fail immediately
+
+          ./cloudslash scan \
+            --tfstate ./tests/integration/ci-cd/fixtures/${{ matrix.scenario.name }}.tfstate \
+            --region us-east-1 \
+            --output-dir ./tests/integration/ci-cd/artifacts/${{ matrix.scenario.name }} \
+            --json
+
+          EXIT_CODE=$?
+          echo "Exit code: $EXIT_CODE"
+          echo "Expected exit code: ${{ matrix.scenario.exitCode }}"
+
+          if [ "$EXIT_CODE" -eq "${{ matrix.scenario.exitCode }}" ]; then
+            echo "✓ Exit code matches expected"
+            echo "$EXIT_CODE" > ./exit_code.txt
+            exit 0
+          else
+            echo "✗ Exit code mismatch"
+            echo "$EXIT_CODE" > ./exit_code.txt
+            exit 1
+          fi
+
+        displayName: 'Run CloudSlash scan'
+        env:
+          AZURE_DEVOPS_EXT_GIT_TOKEN: $(System.AccessToken)
+        # Don't fail if tests pass or others fail
+        continueOnError: false
+
+      # Show artifacts
+      - task: PublishBuildArtifacts@1
+        displayName: 'Publish artifacts'
+        inputs:
+          PathtoPublish: './tests/integration/ci-cd/artifacts/${{ matrix.scenario.name }}'
+          ArtifactName: '$(scenario-name)-artifacts'
+          publishLocation: 'Container'
+        condition: always()
+
+      # Upload coverage
+      - script: |
+          if [ -d "./tests/integration/ci-cd/artifacts/${{ matrix.scenario.name }}/coverage" ]; then
+            echo "Collecting coverage data..."
+          fi
+        displayName: 'Collect coverage'
+        continueOnError: true
+
+      # Test cleanup
+      - script: |
+          find ./tests/integration/ci-cd/artifacts -type f -name "*.log" -exec rm {} \;
+          echo "Test cleanup completed"
+        displayName: 'Cleanup test artifacts'
+        condition: always()
+
+# Parallel job for GitHub Actions tests on Azure runners
+- job: GitHub_Actions
+  displayName: 'GitHub Actions Tests (Azure)'
+  pool:
+    vmImage: 'ubuntu-latest'
+
+  steps:
+    - checkout: self
+
+    - task: GoTool@0
+      inputs:
+        version: '1.21'
+
+    - script: go build -o cloudslash ./cmd/cloudslash-cli
+      displayName: 'Build CloudSlash CLI'
+
+    - script: |
+        mkdir -p ./tests/integration/ci-cd/artifacts/github-actions
+
+        for scenario in happy-path cost-increase config-error drift-detected partial-data; do
+          echo "Testing $scenario..."
+
+          case $scenario in
+            happy-path)
+              ./cloudslash scan \
+                --tfstate ./tests/integration/ci-cd/fixtures/minimal-resources.tfstate \
+                --region us-east-1 \
+                --output-dir ./tests/integration/ci-cd/artifacts/github-actions/$scenario \
+                --json
+              ;;
+            cost-increase)
+              ./cloudslash scan \
+                --tfstate ./tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                --region us-east-1 \
+                --baseline ./tests/integration/ci-cd/fixtures/baseline.tfstate \
+                --cost-threshold 2000 \
+                --output-dir ./tests/integration/ci-cd/artifacts/github-actions/$scenario \
+                --json
+              ;;
+            config-error)
+              ./cloudslash scan \
+                --tfstate ./tests/integration/ci-cd/fixtures/invalid-config.yaml \
+                --region us-east-1
+              ;;
+            drift-detected)
+              ./cloudslash scan \
+                --tfstate ./tests/integration/ci-cd/fixtures/drift.tfstate \
+                --baseline ./tests/integration/ci-cd/fixtures/baseline.tfstate \
+                --output-dir ./tests/integration/ci-cd/artifacts/github-actions/$scenario \
+                --json
+              ;;
+            partial-data)
+              ./cloudslash scan \
+                --tfstate ./tests/integration/ci-cd/fixtures/multiple-resources.tfstate \
+                --region us-east-1 \
+                --output-dir ./tests/integration/ci-cd/artifacts/github-actions/$scenario \
+                --json
+              ;;
+          esac
+
+          EXIT_CODE=$?
+          echo "$scenario: Exit code = $EXIT_CODE"
+          echo "$scenario=$EXIT_CODE" >> ../test_results.txt
+        done
+
+        cat ../test_results.txt
+        echo "## Azure Pipelines Test Results" >> ../test-report.md
+        echo "" >> ../test-report.md
+        cat ../test_results.txt >> ../test-report.md
+
+      displayName: 'Run GitHub Actions scenarios'
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish test report'
+      inputs:
+        PathtoPublish: './tests/integration/ci-cd/test-report.md'
+        ArtifactName: 'test-report'
+        publishLocation: 'Container'
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish scenarios'
+      inputs:
+        PathtoPublish: './tests/integration/ci-cd/artifacts'
+        ArtifactName: 'artifacts'
+        publishLocation: 'Container'

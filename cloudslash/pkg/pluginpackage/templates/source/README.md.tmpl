@@ -1,0 +1,53 @@
+# cloudslash-plugin-[[.Name]]
+
+This is a **v3 read-only source scaffold**, not a finished cloud collector.
+Preflight and Scan fail until real provider collection is implemented. No cloud
+SDK, fabricated resources, cost estimates, findings, or mutation operations are
+included. CloudSlash core owns canonical snapshots, analysis and findings.
+
+## Develop
+
+The project uses the exact SDK checkout supplied at creation through go.mod's
+local replacement. Keep that checkout available. Before distributing the project,
+replace it with a tested published SDK revision; do not assume a v3 release exists.
+
+    go mod tidy
+    go test ./...
+    go build -o source-plugin .
+    ./source-plugin --manifest
+
+Implement permission checks in source/source.go Preflight and collection in
+collect. Use only read permissions, context-aware calls and bounded pagination.
+Declare actual connection methods, data classes and limits in Capability().
+Preserve the request envelope in every batch, increment sequence numbers, attach
+observation timestamps and evidence, and emit an explicit final complete/partial
+state. Partial coverage must identify the scopes actually collected. Return an
+error if nothing reliable was collected; an empty complete inventory must never
+stand in for permission or collection failures. Keep raw credentials out of
+properties, evidence, diagnostics, errors, and logs. Propagate emit errors.
+
+The scaffold validates every batch with shared/v3 before emission, bounds job
+runtime/concurrency/output, and rejects streams without a final state. Provider
+calls must honor cancellation; the wrapper cannot forcibly stop an uncooperative
+SDK. Tests include synthetic transport batches only, never production inventory.
+Add real provider fixtures for pagination, permission denial, missing evidence,
+partial failures, and measured cost/telemetry before claiming provider coverage.
+
+## Serve and register
+
+Set HORIZON_PUBLIC_KEY to the trusted Horizon **public** Ed25519 key (hex),
+TLS_CERT_FILE and TLS_KEY_FILE to your TLS certificate and key, and optionally
+LISTEN_ADDR (default 127.0.0.1:8443). Run ./source-plugin. Signed requests are
+verified through v3.RegisterSource. No private Horizon signing key is needed.
+A hosted endpoint requires a publicly trusted TLS/gRPC ingress on port 443.
+
+After implementing and testing the provider:
+
+    ./source-plugin --manifest > release-metadata.json
+
+Import metadata on the registry Publish page, set the actual hosted endpoint,
+review declarations, publish, then install for an organization and run preflight.
+Metadata is not a signed binary release manifest. This source uses the hosted /
+customer-runner protocol; it is not installable as a legacy go-plugin binary.
+The data-only plugin build/pack/sign commands do not package this executable.
+No deployment, publication, or installation is performed by scaffold creation.

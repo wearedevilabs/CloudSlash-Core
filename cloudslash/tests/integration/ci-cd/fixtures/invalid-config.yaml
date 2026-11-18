@@ -1,0 +1,8 @@
+---
+# Invalid CloudSlash configuration
+# Resources: Missing required fields
+# Expected: Exit code 2 (config error)
+terraform_version: "1.0.0"
+resources: []
+region: us-east-1
+# Missing: required-tags, rules, output-dir

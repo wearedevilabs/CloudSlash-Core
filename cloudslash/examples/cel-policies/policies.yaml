@@ -1,0 +1,46 @@
+# CloudSlash CEL Cost Governance Policies
+# Expressive rules evaluated dynamically via Google Common Expression Language (CEL)
+
+policies:
+  - id: "enforce-owner-tag"
+    description: "Every cloud resource must have a valid Owner tag"
+    target_kinds:
+      - "AWS::EC2::Instance"
+      - "AWS::RDS::DBInstance"
+      - "AWS::S3::Bucket"
+    priority: 100
+    action: "block"
+    enforcement_mode: "enforcing"
+    condition: "!('Owner' in tags) || tags['Owner'] == ''"
+    message: "Resource lacks mandatory 'Owner' tag for cost allocation."
+
+  - id: "high-cost-quarantine-guardrail"
+    description: "Prevent automated deletion of resources costing more than $500/month without approval"
+    target_kinds:
+      - "AWS::EC2::Instance"
+      - "AWS::RDS::DBInstance"
+    priority: 200
+    action: "block"
+    enforcement_mode: "enforcing"
+    condition: "intent == 'DELETE' && cost > 500.0"
+    message: "High-value resource exceeds $500/month threshold; manual review required."
+
+  - id: "unapproved-region-alert"
+    description: "Warn on resources running outside compliant sovereign regions"
+    target_kinds:
+      - "*"
+    priority: 50
+    action: "warn"
+    enforcement_mode: "enforcing"
+    condition: "!(region in ['us-east-1', 'us-west-2', 'eu-west-1'])"
+    message: "Resource deployed in non-approved region."
+
+  - id: "shadow-idle-compute-check"
+    description: "Evaluate idle compute rule in shadow mode before enforcing"
+    target_kinds:
+      - "AWS::EC2::Instance"
+    priority: 80
+    action: "warn"
+    enforcement_mode: "shadow"
+    condition: "'idle' in traits && cost > 150.0"
+    message: "Shadow Mode: Instance identified as idle and costing over $150/mo."

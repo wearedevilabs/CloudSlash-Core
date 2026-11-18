@@ -1,0 +1,7 @@
+name: dev-cleanup
+version: 1.0.0
+type: policy
+author: DrSkyle
+description: Aggressive waste detection for development and staging environments
+tags: [dev, staging, cleanup, cost]
+cloudslash_min_version: 2.0.0
