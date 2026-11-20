@@ -57,8 +57,3 @@ pricing:
 slack:
   webhook: "${SLACK_WEBHOOK_URL}"
   channel: "#finops-alerts"
-
-# AI Copilot configuration
-ai:
-  provider: "claude"
-  model: "claude-3-5-sonnet"

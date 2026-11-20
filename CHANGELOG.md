@@ -1,159 +1,38 @@
 # Changelog
 
-All notable changes to CloudSlash will be documented in this file.
+All notable changes to CloudSlash Core are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
-- **v3.0 Pure Core** — `cloudslash/` core no longer imports any cloud SDK (AWS/Azure/GCP/K8s removed from the core module; import graph verified clean)
-- Provider plugins moved to the repo-root `plugins/` directory; plugins now depend only on the Apache-2.0 SDK module (core reverse-dependency removed)
-- AWS state/locks (S3 + DynamoDB) extracted into the `cloudslash/backend-aws` companion module behind core state interfaces
-- `pkg/resources` consolidated into `pkg/resource`; plugin permission catalog moved to `sdk/shared/permissions`
-- docs-site moved to repo root (builds docs.cloudslash.dev); legacy `.claude/gsd` tooling, `codemap.md` stubs, and stale scripts retired
-- `cloudslash-saas` submodule registration repaired (`.gitmodules` restored)
-
 ### Added
-- **Horizon SaaS Backend** — REST API at `/v1/*` endpoints with centralized audit trails and team collaboration
-- **Plugin Marketplace** — Open publishing model like npm/terraform registry with GitHub sync job
-  - Community-generated plugins via PR to cloudslash/register repository
-  - Bayesian scoring algorithm and upvote system
-  - One-click CLI integration for plugin installation
-- **Background Sync Jobs** — Automatic plugin catalog refresh every 15 minutes
-- **AI Copilot Integration** — DEVI MCP tool calling against live infrastructure graph
-- **Registry Frontend** — Marketplace UI with component library and search/filtering
+- **7-Tab Terminal UI (`cs tui`)**: Overview, Resources & Inspector, Waste, Carbon Intensity (SCI), Dinic Min-Cut Topology, Plans & Local Audit Ledger, and Plugin Manager.
+- **Live & Demo Modes in TUI**: Runs live plugin scans by default with `[r]` in-place rescan and `--demo` / `[D]` toggle for offline exploration.
+- **Horizon Sync & Signed Plan Handoff**: Sync local snapshots (`cs sync` / `[S]`), fetch signed plans (`[f]`), preview dry-runs (`[R]`), and execute v2 signed plans via `planexec` with local execution journaling (`~/.cloudslash/planexec`) and tamper-evident audit logging (`~/.cloudslash/audit`).
+- **Complete Plugin Scaffolder (`cs plugin create`)**: Scaffolds compiling Go plugins pinned to `github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0` with both `Provider` and `Remediator` registered, plus hyphenated-name support and `cs plugin dev` local installation.
+- **Script Plugin Runtime**: Run discovery plugins written in Python, Bash, or Node.js via `plugins/cloudslash-plugin-script`.
 
-### Improved
-- **Parallel Scanning Engine** — Improved rate-limit-safe concurrency using AIMD algorithm for AWS, GCP, Azure, and Kubernetes
-- **Cross-Cloud Edge Detection** — Granular tracking of dependencies across multiple cloud providers
-- **Plugin System** — Rate-limited worker pool with thread-safe concurrent scanning
-- **Retry/Backoff** — Automatic retry with exponential backoff for failed API calls
-
-### Documentation
-- Added `cloudslash-saas/README.md` — SaaS deployment and usage guide
-- Added `cloudslash-saas/apps/web/README.md` — Web UI development documentation
-- Added comprehensive CHANGELOG.md for both core and SaaS components
-- Documented 15+ environment variables in `.env.example` with clear descriptions
+### Changed
+- **Strictly Provider-Agnostic Core**: Core engine (`cloudslash/`) carries zero cloud-provider SDK dependencies. Provider implementations live exclusively in out-of-process Apache-2.0 plugins under `plugins/`.
+- **Optional AWS Storage Backend**: S3/DynamoDB storage adapters moved into the standalone `cloudslash/backend-aws` companion module behind core interfaces.
+- **Property-Driven Policy & TUI Checks**: Compliance, residency, provider validation, and topology views rely strictly on plugin-emitted properties and generic CRNs rather than hardcoded vendor logic.
 
 ### Security
-- Improved sandboxing for plugin execution (seccomp-BPF)
-- Enhanced webhook HMAC validation for SaaS integration
-- AES-256-GCM encryption for all stored resources
-- Better input validation for plugin submissions
+- Out-of-process gRPC plugin isolation with seccomp-BPF sandboxing support on Linux.
+- Ed25519 signature verification and digest binding for executable remediation plans.
+- Tamper-evident local audit ledger for remediation actions.
 
 ## [2.2.0] - 2026-09-08
 
 ### Added
-- Parallel region scanning feature with configurable parallelism flags
-- Multi-provider loading with shared dependency graph
-- Community plugin marketplace with GitHub sync
-- AI copilot (DEVI) using MCP tool calling against live graph
-- Web dashboard for CloudSlash CLI backend
-
-### Changed
-- CLI flags added: `--parallelism`, `--dry-run`, `--cleanup-mode`
-- Improved rate limiting across all providers
-- Plugin router with Bayesian scoring algorithm
-
-### Fixed
-- Bug in cross-cloud edge direction detection
-- Race condition in plugin loading
-- Invalid cleanup action reports
-
-## [2.1.0] - 2025-XX-XX
-
-### Added
-- s.a.u (Sequential Atomic Unwind) enforcement engine
-- PolicyMesh CEL governance with hot-reload
-- OSTOR (Observation and Storage) ledger system
-- Reversibility Calculus for blast radius verification
-- Webhooks for scan results
-
-### Changed
-- Migration from libp2p-based orchestration to HTTP + WebSocket
-- Improved error reporting and logging
-- Added localization (i18n) for dashboard UI
-
-### Fixed
-- Memory leak in long-running daemon
-- Inconsistent cost attribution across providers
-- Rollback failures under resource lock contention
-
-## [2.0.0] - 2025-XX-XX
-
-### Added
-- New unified graph engine (DEVI)
-- Three interfaces: CLI, TUI, and Web UI
-- Plugin SDK with gRPC protobuf definitions
-- 19+ built-in heuristics
-- State machine for scan lifecycle
-
-### Changed
-- Breaking change: Moved architecture from serial to parallel scanning
-- Updated dependency graph implementation
-- Migration path from v1.x to v2.x
-
-### Fixed
-- Memory and timeout issues in large account scans
-- Inconsistent policy evaluation ordering
-
-## [1.0.0] - 2024-XX-XX
-
-### Added
-- Initial CloudSlash platform
-- Basic scanning and remediation
-- Simple CLI interface
-- Plugin registry
-- TUI interaction
+- Parallel scanning engine with AIMD concurrency control.
+- Multi-provider graph linking across CRNs.
+- CEL policy mesh with hot-reload and O(1) indexed lookups.
+- S.A.U. (Sequential Atomic Unwind) deterministic planning and rollback (`cs revert`).
+- CI/CD output formats (JSON, SARIF 2.1.0) with severity and cost thresholds.
 
 ---
 
-## Migration Guides
-
-### v1.x → v2.x Migration
-
-**Breaking Changes:**
-- CLI command structure changed: `cs` → `cloudslash`
-- New global flags: `--parallelism`, `--dry-run`
-- Docker image naming updated: `cloudslash/cli` → `cloudslash/cli:latest`
-
-**Upgrade Steps:**
-```bash
-# Update CLI binary
-curl -fsSL https://cloudslash.dev/install.sh | bash
-
-# Run upgrade command
-cloudslash upgrade
-
-# Verify installation
-cloudslash doctor
-```
-
-Plugin developers must update to new gRPC protobuf definitions in `sdk/shared/`.
-
-### v2.2 → v3.x Roadmap
-
-- **Planned v3.0**: End-to-end encryption for SaaS data at rest
-- **Planned v3.1**: Enhanced Sieve sorting algorithm with ML-based cost prediction
-- **Planned v3.2**: Full-scaling with lightweight persistent storage
-
----
-
-## Credits
-
-CloudSlash is an open-source project powered by community contributions:
-- Core Engine: AGPLv3 licensed
-- Plugin SDK: Apache 2.0 licensed
-- Horizon SaaS: Proprietary commercial layer
-
-See [LICENSING.md](LICENSING.md) for detailed licensing information.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
-
-See [docs.cloudslash.dev](https://docs.cloudslash.dev) for full documentation.
-
----
-
-**Go check out our [Open Collective](https://opencollective.com/cloudslash) to support ongoing development!**
+See [`cloudslash/LICENSING.md`](cloudslash/LICENSING.md) for license boundaries and [`cloudslash/CONTRIBUTING.md`](cloudslash/CONTRIBUTING.md) for contribution guidelines.

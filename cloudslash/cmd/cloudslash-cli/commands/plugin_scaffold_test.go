@@ -39,6 +39,24 @@ func TestPluginScaffoldHasValidGoAndFailsBeforeScanImplementation(t *testing.T) 
 	}
 }
 
+func TestPluginScaffoldHyphenatedNameProducesValidGo(t *testing.T) {
+	dir := t.TempDir()
+	if err := renderPluginTemplate("Acme-cloud", dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "main.go")
+	if _, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.AllErrors); err != nil {
+		t.Fatalf("hyphenated plugin generated invalid Go: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "type AcmeCloudProvider struct") {
+		t.Fatalf("expected PascalCase struct name AcmeCloudProvider, got:\n%s", string(data))
+	}
+}
+
 func TestSignPayloadEd25519(t *testing.T) {
 	seed := bytesRepeat(0x42, ed25519.SeedSize)
 	seedHex := hex.EncodeToString(seed)

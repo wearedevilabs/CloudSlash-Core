@@ -18,8 +18,8 @@ The root `LICENSE` file contains the full text of the GNU Affero General Public 
 
 The core engine includes:
 
-- The CloudSlash CLI and 6-mode TUI (`cmd/cloudslash-cli/`)
-- The sovereign core policy & snapshot evaluation worker (`cmd/cloudslash-core-worker/`)
+- The CloudSlash CLI and 7-tab TUI (`cmd/cloudslash-cli/`)
+- The core policy & snapshot evaluation worker (`cmd/cloudslash-core-worker/`)
 - The policy authoring and validation CLI (`cmd/cloudslash-policy-author/`)
 - All engine packages under `pkg/`: `agent`, `auth`, `config`, `core`, `engine`, `graph`, `ops`, `permissions`, `pluginpackage`, `registry`, `telemetry`, `trend`, `tui`, `version`, `worker`.
 
@@ -41,7 +41,7 @@ The SDK lives in the Go module `github.com/DrSkyle/cloudslash-plugin-sdk`, locat
 Third-party plugins depend on the SDK directly:
 
 ```bash
-go get github.com/DrSkyle/cloudslash-plugin-sdk@latest
+go get github.com/DrSkyle/cloudslash-plugin-sdk@v1.0.0
 ```
 
 SDK files carry the SPDX header:
@@ -57,7 +57,7 @@ A full copy of the Apache License 2.0 is provided in `sdk/LICENSE`.
 
 ## Provider Plugins (Apache-2.0)
 
-Official provider plugins (PostgreSQL, Kubernetes, AWS, GCP, Azure, Linode, Git, Linux) live in the `plugins/` directory and build as independent standalone binaries. They communicate with the CloudSlash core exclusively over standard gRPC streams via HashiCorp `go-plugin`.
+Reference and starter plugins live in `plugins/` (and in the standalone `cloudslash-plugins` repository) and build as independent standalone binaries. They communicate with the CloudSlash core exclusively over standard gRPC streams via HashiCorp `go-plugin`.
 
 Because plugins link only against the Apache-2.0 SDK and communicate via network/process boundaries, authors can distribute open-source or proprietary plugins without copyleft obligations on their plugin code.
 

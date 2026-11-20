@@ -12,57 +12,172 @@ import (
 
 func (d Dashboard) renderMode6(h int) string {
 	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("STAGED REMEDIATION PLANS & REVERSIBLE SAFETY LEDGER"))
+	lines = append(lines, StyleBoldWhite.Render("STAGED REMEDIATION PLANS & AUDIT LEDGER"))
 	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
 
-	banner := fmt.Sprintf("  %s  ·  %s",
-		StyleSage.Render(fmt.Sprintf("%d findings", len(d.blocked))),
-		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo addressable cost", d.savings)))
-	lines = append(lines, banner, "")
-
-	lines = append(lines, StyleBoldWhite.Render("  STAGED PLANS READY FOR REVIEW & APPLICATION"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	planHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
-		padCol("PLAN ID", 28),
-		padCol("TARGET WORKLOAD", 28),
-		padCol("EST. SAVINGS", 16),
-		padCol("SAFETY HOLD", 14),
-		"STATUS"))
-	lines = append(lines, planHeader)
-
-	if len(d.plan) == 0 {
-		lines = append(lines, StyleSubtitle.Render("  No generated plan is loaded. Select a resource and press p to prepare one."))
-	} else {
-		lines = append(lines, StyleCaption.Render("  Generated plan loaded from the current scan:"))
-		lines = append(lines, fitLine(d.plan, max(1, d.w-4)))
+	actionCount := 0
+	if d.localPlan != nil {
+		actionCount = len(d.localPlan.Actions)
+	}
+	policyMode := "Advisory"
+	if d.enforce {
+		policyMode = "Enforcing"
 	}
 
-	lines = append(lines, StyleBoldWhite.Render("  VERIFIED AUDIT LOG"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	logHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s",
-		padCol("TIME", 12),
-		padCol("ACTION", 10),
-		padCol("TARGET RESOURCE", 36),
-		"VERIFICATION STATUS"))
-	lines = append(lines, logHeader)
-
-	if len(d.sauLog) == 0 {
-		lines = append(lines, StyleSubtitle.Render("  No local S.A.U. mutations recorded for this session."))
-	} else {
-		for _, entry := range d.sauLog {
-			lines = append(lines, fmt.Sprintf("  %s %s %s %s",
-				padCol(entry.TS, 12),
-				padCol(StyleSage.Render(entry.Action), 10),
-				padCol(entry.Node, 36),
-				StyleCaption.Render(entry.Rule)))
+	horizonBadge := StyleCaption.Render("Horizon: local")
+	if d.horizonLoggedIn {
+		if d.horizonLastSnap != "" {
+			horizonBadge = StyleSage.Render("Horizon: synced (" + truncStr(d.horizonLastSnap, 14) + ")")
+		} else {
+			horizonBadge = StyleSage.Render("Horizon: connected")
 		}
 	}
 
-	lines = append(lines, "")
+	banner := fmt.Sprintf("  %s  ·  %s  ·  %s  ·  Mode: %s  ·  %s",
+		StyleSage.Render(fmt.Sprintf("%d staged", actionCount)),
+		StyleOchre.Render(fmt.Sprintf("%d blocks", len(d.blocked))),
+		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", d.savings)),
+		StyleBoldWhite.Render(policyMode),
+		horizonBadge)
+	lines = append(lines, banner, "")
+
+	// Section 1: Staged local remediation plan actions
+	lines = append(lines, StyleBoldWhite.Render("  STAGED PLAN ACTIONS (DERIVED FROM CURRENT SNAPSHOT)"))
 	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-	lines = append(lines, StyleCaption.Render("  [Enter] inspect an existing audit entry  ·  [h] history"))
+
+	planHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
+		padCol("ACTION", 10),
+		padCol("TARGET RESOURCE", 34),
+		padCol("TYPE", 16),
+		padCol("EST. SAVINGS", 14),
+		"REASON"))
+	lines = append(lines, planHeader)
+
+	availH := max(6, h-len(lines)-10)
+	planH := max(2, (availH*45)/100)
+	horizonH := max(2, (availH*25)/100)
+	auditH := max(2, availH-planH-horizonH)
+
+	if d.localPlan == nil || len(d.localPlan.Actions) == 0 {
+		lines = append(lines, StyleSubtitle.Render("  No remediation actions staged. Press [p] to derive a local plan from active findings."))
+	} else {
+		start, end := scrollWindow(d.planCursor, len(d.localPlan.Actions), planH)
+		for i := start; i < end; i++ {
+			act := d.localPlan.Actions[i]
+			prefix := "  "
+			if i == d.planCursor {
+				prefix = StyleSage.Render("> ")
+			}
+			verbStyle := StyleTerracotta
+			if act.Action == "stop" {
+				verbStyle = StyleOchre
+			}
+			reason := act.Reason
+			if reason == "" {
+				reason = "flagged finding"
+			}
+			row := fmt.Sprintf("%s%s %s %s %s %s",
+				prefix,
+				padCol(verbStyle.Render(strings.ToUpper(act.Action)), 10),
+				padCol(shortCRNTarget(act.CRN, 32), 34),
+				padCol(truncStr(act.ResourceType, 14), 16),
+				padCol(fmt.Sprintf("$%.2f/mo", act.EstCostSavingsUSD), 14),
+				truncStr(reason, max(10, d.w-80)))
+			if i == d.planCursor {
+				row = StyleCursorRow.Width(max(1, d.w-2)).Render(row)
+			}
+			lines = append(lines, row)
+		}
+	}
+
+	// Section 2: Horizon SaaS Signed Plan Handoffs (GET /v1/plans)
+	lines = append(lines, "", StyleIndigo.Render("  HORIZON SAAS SIGNED PLAN HANDOFFS"))
+	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
+	switch {
+	case d.horizonPlanErr != "":
+		lines = append(lines, StyleOchre.Render("  Horizon plans unavailable: "+truncStr(d.horizonPlanErr, max(20, d.w-32))))
+	case !d.horizonLoggedIn:
+		lines = append(lines, StyleSubtitle.Render("  Local mode — run 'cs login' then press [S] to sync snapshots and [f] to fetch signed Horizon plans."))
+	case len(d.horizonPlans) == 0:
+		lines = append(lines, StyleSubtitle.Render("  Connected to Horizon · no signed plan handoffs queued. Press [S] to sync snapshot or [f] to refresh."))
+	default:
+		hpHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
+			padCol("PLAN ID", 24),
+			padCol("STATE", 19),
+			padCol("ASSIGNEE", 18),
+			padCol("EXPIRES", 13),
+			"COMMAND"))
+		lines = append(lines, hpHeader)
+		for i := 0; i < len(d.horizonPlans) && i < horizonH; i++ {
+			hp := d.horizonPlans[i]
+			state := hp.ExecutionState
+			if state == "" {
+				state = hp.Status
+			}
+			stateStyle := StyleSlateBlue
+			switch state {
+			case "pending_execution":
+				stateStyle = StyleOchre
+			case "executed_immutable":
+				stateStyle = StyleSage
+			case "expired", "failed":
+				stateStyle = StyleTerracotta
+			}
+			assignee := "Unassigned"
+			if hp.AssigneeName != "" {
+				assignee = hp.AssigneeName
+			} else if hp.AssigneeID != "" {
+				assignee = hp.AssigneeID
+			}
+			exp := "—"
+			if !hp.ExpiresAt.IsZero() {
+				exp = hp.ExpiresAt.Format("01-02 15:04")
+			}
+			lines = append(lines, fmt.Sprintf("  %s %s %s %s %s",
+				padCol(truncStr(hp.ID, 22), 24),
+				padCol(stateStyle.Render(state), 19),
+				padCol(truncStr(assignee, 16), 18),
+				padCol(exp, 13),
+				StyleCaption.Render("cs remediate --plan-id="+truncStr(hp.ID, 12))))
+		}
+	}
+
+	// Section 3: Local tamper-evident audit ledger (~/.cloudslash/audit)
+	lines = append(lines, "", StyleBoldWhite.Render("  LOCAL AUDIT LEDGER (~/.cloudslash/audit)"))
+	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
+
+	logHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s",
+		padCol("TIME", 13),
+		padCol("ACTION", 11),
+		padCol("TARGET RESOURCE", 36),
+		"OUTCOME / REASON"))
+	lines = append(lines, logHeader)
+
+	if len(d.sauLog) == 0 {
+		lines = append(lines, StyleSubtitle.Render("  No local audit events recorded yet. Executed actions are logged here automatically."))
+	} else {
+		for i := 0; i < len(d.sauLog) && i < auditH; i++ {
+			entry := d.sauLog[i]
+			lines = append(lines, fmt.Sprintf("  %s %s %s %s",
+				padCol(entry.TS, 13),
+				padCol(StyleSage.Render(entry.Action), 11),
+				padCol(shortCRNTarget(entry.Node, 34), 36),
+				StyleCaption.Render(truncStr(entry.Rule, max(10, d.w-66)))))
+		}
+	}
+
+	lines = append(lines, "", StyleCaption.Render("  [Enter] Draft  ·  [p] Plan  ·  [w] Save JSON  ·  [S] Sync Horizon  ·  [f] Fetch plans  ·  [R] Review signed plan  ·  [h] Audit"))
 
 	return fitFrame(strings.Join(lines, "\n"), d.w, h)
+}
+
+func shortCRNTarget(crnStr string, maxLen int) string {
+	s := strings.TrimPrefix(crnStr, "crn:devi:")
+	if len(s) <= maxLen {
+		return s
+	}
+	if maxLen <= 3 {
+		return s[len(s)-maxLen:]
+	}
+	return "..." + s[len(s)-(maxLen-3):]
 }

@@ -59,8 +59,7 @@ func (a *AIMDEngine) ExecuteSwarm(ctx context.Context, actions []remediation.Pla
 		if batchErr != nil || a.detectSAUErrorSpike() {
 			slog.Warn("ERROR DETECTED! Triggering instant Multiplicative Decrease & Rollback.")
 			a.CurrentWindow = 1 // Aggressive collapse
-			// In a real system, we'd invoke the Tombstone Restorer here to undo `batch`.
-			// For Phase 9 protocol, we halt the Swarm stringently.
+			// Halt immediately on batch error or S.A.U. error spike.
 			return fmt.Errorf("swarm halted due to S.A.U. error signals/execution failure")
 		}
 

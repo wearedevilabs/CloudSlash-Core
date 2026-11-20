@@ -196,7 +196,7 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 go 1.26
 
 require (
-	github.com/DrSkyle/cloudslash-plugin-sdk v0.3.0
+	github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0
 	github.com/hashicorp/go-plugin v1.7.0
 )
 `, pluginName)
@@ -285,8 +285,30 @@ cloudslash_min_version: "2.0.0"
 
 // pluginData provides context required to generate template parameters.
 type pluginData struct {
-	Name      string // e.g. "Datadog"
-	NameLower string // e.g. "datadog"
+	Name       string // e.g. "Acme-cloud"
+	StructName string // valid Go identifier, e.g. "AcmeCloud"
+	NameLower  string // e.g. "acme-cloud"
+}
+
+func toPascalIdent(s string) string {
+	var b strings.Builder
+	upper := true
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			if upper && r >= 'a' && r <= 'z' {
+				r -= 'a' - 'A'
+			}
+			b.WriteRune(r)
+			upper = false
+		} else {
+			upper = true
+		}
+	}
+	res := b.String()
+	if res == "" || (res[0] >= '0' && res[0] <= '9') {
+		return "Custom" + res
+	}
+	return res
 }
 
 // renderPluginTemplate scaffolds the universal plugin code for any resource, signal, or system,
@@ -294,8 +316,9 @@ type pluginData struct {
 func renderPluginTemplate(providerName, outputDir string) error {
 	nameLower := strings.ToLower(providerName)
 	data := pluginData{
-		Name:      providerName,
-		NameLower: nameLower,
+		Name:       providerName,
+		StructName: toPascalIdent(providerName),
+		NameLower:  nameLower,
 	}
 
 	type fileSpec struct {
@@ -384,15 +407,18 @@ import (
 	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
 )
 
-// {{.Name}}Provider implements the CloudSlash universal gRPC plugin interface.
-type {{.Name}}Provider struct { pb.UnimplementedProviderServer }
+// {{.StructName}}Provider implements the CloudSlash universal gRPC provider & remediator plugin interfaces.
+type {{.StructName}}Provider struct {
+	pb.UnimplementedProviderServer
+	pb.UnimplementedRemediatorServer
+}
 
-func (p *{{.Name}}Provider) Handshake(_ context.Context, req *pb.HandshakeRequest) (*pb.HandshakeResponse, error) {
+func (p *{{.StructName}}Provider) Handshake(_ context.Context, req *pb.HandshakeRequest) (*pb.HandshakeResponse, error) {
 	compatible := req != nil && req.CoreVersion != ""
 	return &pb.HandshakeResponse{Compatible: compatible, PluginVersion: "0.1.0", Message: "{{.Name}} plugin ready"}, nil
 }
 
-func (p *{{.Name}}Provider) GetMetadata(_ context.Context, _ *pb.GetMetadataRequest) (*pb.GetMetadataResponse, error) {
+func (p *{{.StructName}}Provider) GetMetadata(_ context.Context, _ *pb.GetMetadataRequest) (*pb.GetMetadataResponse, error) {
 	return &pb.GetMetadataResponse{
 		PluginName:    "cloudslash-plugin-{{.NameLower}}",
 		PluginVersion: "0.1.0",
@@ -406,14 +432,14 @@ func (p *{{.Name}}Provider) GetMetadata(_ context.Context, _ *pb.GetMetadataRequ
 
 // 1. Scan discovers any entities, signals, or waste and streams ScanResponse batches into the Universal Graph.
 // Example CRN: "crn:devi:{{.NameLower}}:<scope>:<service>:<kind>:<namespace>:<id>"
-func (p *{{.Name}}Provider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error {
+func (p *{{.StructName}}Provider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error {
 	_ = req
 	_ = stream
 	return fmt.Errorf("{{.NameLower}} scan is not implemented")
 }
 
 // 2. Unwind captures the S.A.U. State Capsule so any optimization or cleanup is 100% reversible.
-func (p *{{.Name}}Provider) Unwind(crn string, properties map[string]string) (map[string]string, error) {
+func (p *{{.StructName}}Provider) Unwind(crn string, properties map[string]string) (map[string]string, error) {
 	capsule := map[string]string{"crn": crn, "sau_capsule": "v1"}
 	for k, v := range properties {
 		capsule[k] = v
@@ -422,7 +448,7 @@ func (p *{{.Name}}Provider) Unwind(crn string, properties map[string]string) (ma
 }
 
 // CheckReversibility tells S.A.U. whether this specific entity is safe to quarantine/unwind.
-func (p *{{.Name}}Provider) CheckReversibility(_ context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
+func (p *{{.StructName}}Provider) CheckReversibility(_ context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
 	if req == nil || req.Crn == "" {
 		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
 	}
@@ -430,7 +456,7 @@ func (p *{{.Name}}Provider) CheckReversibility(_ context.Context, req *pb.Revers
 }
 
 // ApplyQuarantine executes the S.A.U. quarantine transition and returns the State Capsule manifest.
-func (p *{{.Name}}Provider) ApplyQuarantine(_ context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
+func (p *{{.StructName}}Provider) ApplyQuarantine(_ context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
 	if req == nil || req.Crn == "" {
 		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
 	}
@@ -444,11 +470,24 @@ func (p *{{.Name}}Provider) ApplyQuarantine(_ context.Context, req *pb.Quarantin
 	}, nil
 }
 
+// Remediate executes (or dry-runs) a reviewed action such as stop, start, or delete on a target CRN.
+func (p *{{.StructName}}Provider) Remediate(_ context.Context, req *pb.RemediateRequest) (*pb.RemediateResponse, error) {
+	if req == nil || req.Crn == "" {
+		return &pb.RemediateResponse{Success: false, Error: "missing CRN"}, nil
+	}
+	return &pb.RemediateResponse{
+		Success: false,
+		Error:   "{{.NameLower}} remediation is not implemented",
+	}, nil
+}
+
 func main() {
+	impl := &{{.StructName}}Provider{}
 	plugin.Serve(&plugin.ServeConfig{
 		HandshakeConfig: shared.Handshake,
 		Plugins: map[string]plugin.Plugin{
-			"provider": &shared.ProviderPlugin{Impl: &{{.Name}}Provider{}},
+			"provider":   &shared.ProviderPlugin{Impl: impl},
+			"remediator": &shared.RemediatorPlugin{Impl: impl},
 		},
 		GRPCServer: plugin.DefaultGRPCServer,
 	})

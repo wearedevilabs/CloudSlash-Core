@@ -376,6 +376,9 @@ func reviewSignedCorePlan(raw []byte) error {
 		fmt.Println("Read-only review complete. No provider preflight or mutation was performed.")
 		return nil
 	}
+	if plan.SchemaVersion == core.ExecutablePlanSchemaVersion {
+		return executeSignedV2Plan(context.Background(), raw, publicKey, token.OrgID, remediatePlanID, plan)
+	}
 	return errors.New("signed core plan execution is unavailable until plan-level S.A.U. and verified compensation are implemented; use --dry-run to review")
 }
 

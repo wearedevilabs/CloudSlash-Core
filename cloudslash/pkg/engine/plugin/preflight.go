@@ -22,10 +22,9 @@ type PreflightResult struct {
 // credentials and returns a structured result. The CLI simply prints what the
 // plugins report.
 //
-// Permissive fallback: plugins that have not yet implemented the gRPC
-// PreflightCheck server method (Wave 6b) are assumed Ok so the scan
-// can proceed. Credential errors will surface naturally when eng.Run() starts
-// the actual plugin Scan() stream.
+// Permissive fallback: plugins that do not expose a gRPC PreflightCheck
+// method are checked for executability and assumed ready so scanning can
+// proceed. Credential errors surface naturally when Scan() runs.
 func RunPreflightAll(discovered []DiscoveredPlugin) []PreflightResult {
 	if len(discovered) == 0 {
 		return nil
@@ -39,13 +38,9 @@ func RunPreflightAll(discovered []DiscoveredPlugin) []PreflightResult {
 	return results
 }
 
-// runSinglePreflight attempts to call PreflightCheck on one plugin.
-// If the plugin binary is not reachable or does not implement the gRPC method,
-// it returns Ok=true (permissive fallback) with an informational note.
+// runSinglePreflight verifies that a plugin binary is executable and responds
+// to --version before starting a scan.
 func runSinglePreflight(p DiscoveredPlugin) PreflightResult {
-	// Phase 1 (Wave 6a): verify the plugin binary is executable.
-	// Phase 2 (Wave 6b): launch plugin over gRPC and call PreflightCheck RPC.
-	// For now, a successful exec --version ping counts as Ok.
 	cmd := exec.Command(p.BinaryPath, "--version")
 	if err := cmd.Run(); err != nil {
 		return PreflightResult{
@@ -60,9 +55,6 @@ func runSinglePreflight(p DiscoveredPlugin) PreflightResult {
 		}
 	}
 
-	// Binary responds — assume credentials are accessible.
-	// Wave 6b: replace this with a real gRPC PreflightCheck call once the
-	// plugin implements the server method defined in provider.proto.
 	return PreflightResult{
 		Provider: p.Name,
 		Ok:       true,

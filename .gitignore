@@ -1,29 +1,29 @@
-.aider*
-.slim/deepwork/
-
-# Repo hygiene — never commit
+# OS & editor files
 .DS_Store
 ._*
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Environment & secrets
 .env
-*.env
-skills-lock.json
-.agents/
-.kilo/
-_cleanup_review/
+.env.*
+*.pem
+*.key
 
-# Docs site build inputs/outputs
-docs-site/venv/
-docs-site/site/
-docs-site/.DS_Store
-.wrangler/
-__pycache__/
-*.pyc
+# Build & runtime outputs
+bin/
+dist/
+cloudslash-out/
+*.log
+*.out
+coverage.*
 
-# Plugin binaries
+# Local plugin binaries
 plugins/*/*plugin*
 !plugins/*/*.go
 !plugins/*/*.yaml
 !plugins/*/*.json
 !plugins/*/*.md
-
-

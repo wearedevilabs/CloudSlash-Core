@@ -249,10 +249,7 @@ func (e *Evaluator) EvaluateModule(dir string) ([]*graph.Node, error) {
 	var nodes []*graph.Node
 
 	for _, file := range files {
-		// Full decode with context
-		// Implementation simplified: we iterate blocks and extract attributes.
-		// Real implementation would use gohcl.DecodeBody into a struct.
-		// For Phase 7 demo, we just extract resource blocks.
+		// Extract top-level resource blocks from the HCL body.
 
 		content, _, _ := file.Body.PartialContent(&hcl.BodySchema{
 			Blocks: []hcl.BlockHeaderSchema{
@@ -319,13 +316,7 @@ func (e *Evaluator) resolveDataResource(body hcl.Body, resourceType string) (map
 	// Demo: Resolve by finding ANY resource of that type? No, too dangerous.
 	// Let's look for 'id' attribute or 'name' tag.
 
-	// We try to find match in index.
-	// This requires interpreting the filter expression.
-	// For Phase 7, we stub this:
-	// "If we find a node of Type=resourceType, return it."
-
-	// Real logic: e.Graph.QueryIndex("type", resourceType)
-	// Then filter results by attributes.
+	// Query indexed nodes by resource type and filter attributes.
 
 	bm := e.Graph.Store.QueryIndex("type", resourceType)
 	if bm.IsEmpty() {

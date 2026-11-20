@@ -16,7 +16,7 @@ func TestConstants(t *testing.T) {
 		{
 			"version url",
 			VersionURL,
-			"https://raw.githubusercontent.com/DrSkyle/CloudSlash/main/VERSION",
+			"https://raw.githubusercontent.com/wearedevilabs/CloudSlash-Core/main/VERSION",
 		},
 	}
 

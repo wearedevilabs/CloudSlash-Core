@@ -12,51 +12,68 @@ import (
 
 func (d Dashboard) renderMode5(h int) string {
 	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("NETWORK TOPOLOGY & CROSS-ZONE EGRESS"))
+	lines = append(lines, StyleBoldWhite.Render("TOPOLOGY & INTER-SCOPE LINKS"))
 	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
 
 	if len(d.conns) == 0 {
 		lines = append(lines, "")
-		lines = append(lines, StyleSubtitle.Render("  No cross-cloud or cross-zone network links detected in current state graph."))
-		lines = append(lines, StyleCaption.Render("  Inter-zone egress tracking activates when resources span multiple VPCs or regions."))
+		lines = append(lines, StyleSubtitle.Render("  No topology edges or network segments reported by active plugins."))
+		lines = append(lines, StyleCaption.Render("  Links appear automatically when source plugins emit relationships or network scopes."))
 		return fitFrame(strings.Join(lines, "\n"), d.w, h)
 	}
 
 	header := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
-		padCol("CIDR BLOCK", 22),
-		padCol("PROVIDERS", 20),
-		padCol("NODES", 8),
-		padCol("EGRESS/MO", 14),
+		padCol("SEGMENT / EDGE", 26),
+		padCol("SOURCES", 20),
+		padCol("COUNT", 8),
+		padCol("COST/MO", 14),
 		"STATUS"))
 	lines = append(lines, header, StyleCaption.Render(rule(d.w-2)))
 
 	totalEgress := 0.0
-	for i, c := range d.conns {
+	for _, c := range d.conns {
 		totalEgress += c.CostMo
+	}
+
+	// Reserve 5 lines at the bottom for the summary block.
+	listH := max(1, h-len(lines)-5)
+	start, end := scrollWindow(d.selConn, len(d.conns), listH)
+
+	for i := start; i < end; i++ {
+		c := d.conns[i]
 		status := StyleSage.Render("HEALTHY")
 		if strings.Contains(c.Status, "VIOLATION") {
-			status = StyleTerracotta.Render("PII VIOLATION")
+			status = StyleTerracotta.Render(c.Status)
+		} else if c.Status == "CROSS-ZONE" {
+			status = StyleOchre.Render("CROSS-SCOPE")
 		}
 
-		line := fmt.Sprintf("  %s %s %s %s %s",
-			padCol(c.CIDR, 22),
+		prefix := "  "
+		if i == d.selConn {
+			prefix = StyleSage.Render("> ")
+		}
+
+		line := fmt.Sprintf("%s%s %s %s %s %s",
+			prefix,
+			padCol(truncStr(c.CIDR, 24), 26),
 			padCol(truncStr(c.Provs, 18), 20),
 			padCol(fmt.Sprintf("%d", c.Count), 8),
 			padCol(fmt.Sprintf("$%.2f", c.CostMo), 14),
 			status)
 		if i == d.selConn {
-			line = StyleCursorRow.Width(max(1, d.w-2)).Render("> " + strings.TrimSpace(line))
+			line = StyleCursorRow.Width(max(1, d.w-2)).Render(line)
 		}
 		lines = append(lines, line)
 	}
 
 	lines = append(lines, "")
-	lines = append(lines, StyleBoldWhite.Render("  LINK SUMMARY"))
+	lines = append(lines, StyleBoldWhite.Render("  TOPOLOGY SUMMARY"))
 	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-	lines = append(lines, fmt.Sprintf("  Total Cross-Zone Links: %d  ·  Cumulative Egress Burn: %s",
+	lines = append(lines, fmt.Sprintf("  Measured Links: %d  ·  Graph Edges: %d  ·  Associated Spend: %s",
 		len(d.conns),
+		len(d.edges),
 		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", totalEgress))))
-	lines = append(lines, StyleCaption.Render("  Select a link and press Enter for the measured connection details."))
+	lines = append(lines, StyleCaption.Render("  [Enter] Link details  ·  [e] Transfer calculator  ·  [j/k] Navigate"))
 
 	return fitFrame(strings.Join(lines, "\n"), d.w, h)
 }

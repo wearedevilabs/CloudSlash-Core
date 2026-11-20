@@ -1,37 +1,46 @@
 # CloudSlash Plugins
 
-Plugins are **completely independent, out-of-process binaries** that communicate with the CloudSlash core engine exclusively via gRPC over the SDK contract.
+Plugins are standalone, out-of-process binaries that speak gRPC to CloudSlash Core using the Apache-2.0 [Plugin SDK](../cloudslash/sdk).
 
-CloudSlash's engine operates over a generic, universal resource graph (`crn:<domain>:<region>:<account>:<type>:<id>`). Anyone can write a plugin for **any domain** — not just hyperscaler clouds:
-- **Cloud Providers**: AWS, Azure, GCP, Linode, DigitalOcean, Hetzner, Scaleway
-- **Infrastructure & Orchestration**: Kubernetes, Docker, Nomad, Proxmox, VMware
-- **Databases & Storage**: PostgreSQL, MySQL, Redis, ClickHouse, Snowflake, MongoDB
-- **SaaS & Identity**: Okta, GitHub, GitLab, Datadog, Slack, Zitadel
-- **FinOps & Environmental**: Carbon footprint estimators, SaaS seat auditing, custom internal APIs
+Core has zero knowledge of any cloud vendor or platform — it only understands generic resources (`crn:devi:...`), properties, and graph edges. You can write a plugin for any system: cloud infrastructure, Kubernetes, databases, bare-metal Linux, CI pipelines, SaaS tools, or internal APIs.
 
-The core engine does **not** know or care what technology a plugin targets. As long as a binary implements the gRPC SDK contract and declares its `manifest.yaml`, CloudSlash will discover, scan, evaluate graph policies, and orchestrate actions on it.
+## Plugins in This Directory
 
-## Reference & Starter Plugins in This Directory
+| Plugin | Status | Capabilities | Notes |
+| :--- | :--- | :--- | :--- |
+| [`cloudslash-plugin-aws`](./cloudslash-plugin-aws) | Reference implementation | Discovery, least-privilege IAM manifest, remediation | Complete example of both `Provider` and `Remediator` RPCs |
+| [`cloudslash-plugin-azure`](./cloudslash-plugin-azure) | Starter (read-only) | Discovery | Community contributions welcome for remediation and additional services |
+| [`cloudslash-plugin-gcp`](./cloudslash-plugin-gcp) | Starter (read-only) | Discovery | Community contributions welcome for remediation and additional services |
+| [`cloudslash-plugin-k8s`](./cloudslash-plugin-k8s) | Starter (read-only) | Discovery | Community contributions welcome for remediation and additional workloads |
+| [`cloudslash-plugin-Linode`](./cloudslash-plugin-Linode) | Starter (read-only) | Discovery | Community contributions welcome |
+| [`cloudslash-plugin-postgres`](./cloudslash-plugin-postgres) | Scaffold | Discovery (template) | Minimal starter template |
+| [`cloudslash-plugin-script`](./cloudslash-plugin-script) | Script runtime | Discovery | Write plugins in Python, Bash, or Node.js without compiling Go |
 
-This directory provides reference implementations:
+## Build Your Own Plugin
 
-| Directory | Target Domain | Capabilities | Manifest | SDK Contract |
-| :--- | :--- | :--- | :--- | :--- |
-| [`cloudslash-plugin-aws`](./cloudslash-plugin-aws) | AWS Cloud | `scan`, `quarantine`, `remediation`, `permissions`, `render` | `manifest.yaml` | SDK v2 |
-| [`cloudslash-plugin-azure`](./cloudslash-plugin-azure) | Microsoft Azure | `scan`, `quarantine`, `remediation` | `manifest.yaml` | SDK v2 |
-| [`cloudslash-plugin-gcp`](./cloudslash-plugin-gcp) | Google Cloud | `scan`, `quarantine`, `remediation` | `manifest.yaml` | SDK v2 |
-| [`cloudslash-plugin-k8s`](./cloudslash-plugin-k8s) | Kubernetes Clusters | `scan`, `quarantine`, `remediation` | `manifest.yaml` | SDK v2 |
-| [`cloudslash-plugin-Linode`](./cloudslash-plugin-Linode) | Linode / Akamai | `scan`, `quarantine` | `manifest.yaml` | SDK v1 |
+### Option 1: Go (Provider + Remediator)
 
-## Building and Installing Locally
+```bash
+# Scaffold a compiling Go plugin pinned to cloudslash-plugin-sdk v1.0.0
+cs plugin create my-platform
+cd cloudslash-plugin-my-platform
 
-Each plugin is a self-contained Go module:
+# Build and install to ~/.cloudslash/plugins/my-platform/
+cs plugin dev
+
+# Run a local scan against your plugin
+cs scan --allow-unsigned
+```
+
+### Option 2: Build an existing plugin from this directory
 
 ```bash
 cd plugins/cloudslash-plugin-aws
-go build -o cloudslash-plugin-aws .
-
-# Install to CloudSlash local plugin directory
-mkdir -p ~/.cloudslash/plugins
-cp cloudslash-plugin-aws manifest.yaml ~/.cloudslash/plugins/
+cs plugin dev
 ```
+
+For manual installation, place the compiled binary and its `plugin.json` manifest together inside `~/.cloudslash/plugins/<plugin-name>/`.
+
+## License
+
+All plugins and the Plugin SDK are licensed under **Apache-2.0**.

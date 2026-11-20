@@ -12,21 +12,17 @@ import (
 
 func (d Dashboard) renderMode3(h int) string {
 	nodes := d.visibleNodesList()
-	var wasteItems []*NodeRow
-	totalWaste := 0.0
+	wasteItems := d.wasteNodes()
 
-	for _, n := range nodes {
-		if isNodeWaste(n) {
-			wasteItems = append(wasteItems, n)
-			totalWaste += n.Cost
-		}
+	totalWaste := 0.0
+	for _, n := range wasteItems {
+		totalWaste += n.Cost
 	}
 
 	var lines []string
 	lines = append(lines, StyleBoldWhite.Render("FINOPS WASTE & RESOURCE SPRAWL"))
 	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
 
-	// Banner
 	totalCost := 0.0
 	for _, n := range nodes {
 		totalCost += n.Cost
@@ -36,8 +32,9 @@ func (d Dashboard) renderMode3(h int) string {
 		wasteRatio = totalWaste / totalCost
 	}
 	wasteGauge := RenderProgressBar(wasteRatio, 16, StyleTerracotta)
-	banner := fmt.Sprintf("  Identified Waste: %s  ·  Annualized Exposure: %s  ·  Waste Share: %s %s",
+	banner := fmt.Sprintf("  Identified Waste: %s (%d items)  ·  Annualized: %s  ·  Share: %s %s",
 		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", totalWaste)),
+		len(wasteItems),
 		StyleTerracotta.Render(fmt.Sprintf("$%.2f/yr", totalWaste*12)),
 		wasteGauge,
 		StyleTerracotta.Render(fmt.Sprintf("%.0f%%", wasteRatio*100)))
@@ -65,51 +62,50 @@ func (d Dashboard) renderMode3(h int) string {
 		return fitFrame(strings.Join(lines, "\n"), d.w, h)
 	}
 
-	// Table header
 	header := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s %s",
 		padCol("ACTION", 10),
-		padCol("RESOURCE", 32),
+		padCol("RESOURCE", 30),
 		padCol("REGION", 12),
 		padCol("TYPE", 14),
 		padCol("BURN/MO", 12),
 		"REASON"))
 	lines = append(lines, header, StyleCaption.Render(rule(d.w-2)))
 
-	listH := h - len(lines) - 2
-	if listH < 1 {
-		listH = 1
-	}
+	listH := max(1, h-len(lines)-1)
+	start, end := scrollWindow(d.cursor, len(wasteItems), listH)
 
-	for i := 0; i < len(wasteItems) && i < listH; i++ {
+	for i := start; i < end; i++ {
 		w := wasteItems[i]
 		actionTag := StyleTerracotta.Render("DELETE")
 		if w.Verdict == "RISK" {
 			actionTag = StyleOchre.Render("SHRINK")
 		} else if w.Verdict == "FLAG" {
 			actionTag = StyleTerracotta.Render("RECLAIM")
+		} else if w.Verdict == "BLOCK" {
+			actionTag = StyleTerracotta.Render("BLOCK")
 		}
 
-		reason := "idle / zero utilization"
-		if state, ok := w.Props["State"].(string); ok && state == "available" {
-			reason = "unattached volume"
-		} else if dc, ok := w.Props["data_classification"].(string); ok && dc == "PII" {
-			reason = "sovereign PII boundary"
-		}
-
+		reason := wasteReasonFor(w)
 		name := w.Name
 		if name == "" {
 			name = w.shortID()
 		}
 
-		line := fmt.Sprintf("  %s %s %s %s %s %s",
+		prefix := "  "
+		if i == d.cursor {
+			prefix = StyleSage.Render("> ")
+		}
+
+		line := fmt.Sprintf("%s%s %s %s %s %s %s",
+			prefix,
 			padCol(actionTag, 10),
-			padCol(truncStr(name, 30), 32),
+			padCol(truncStr(name, 28), 30),
 			padCol(truncStr(w.Region, 10), 12),
 			padCol(truncStr(w.Rtype, 12), 14),
 			padCol(fmt.Sprintf("$%.2f", w.Cost), 12),
 			reason)
 		if i == d.cursor {
-			line = StyleCursorRow.Width(max(1, d.w-2)).Render("> " + strings.TrimSpace(line))
+			line = StyleCursorRow.Width(max(1, d.w-2)).Render(line)
 		}
 		lines = append(lines, line)
 	}

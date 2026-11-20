@@ -5,9 +5,11 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/DrSkyle/cloudslash/v2/pkg/carbon"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -140,7 +142,98 @@ func (d Dashboard) wasteNodes() []*NodeRow {
 			waste = append(waste, n)
 		}
 	}
+	sort.SliceStable(waste, func(i, j int) bool {
+		if waste[i].Cost != waste[j].Cost {
+			return waste[i].Cost > waste[j].Cost
+		}
+		return waste[i].ID < waste[j].ID
+	})
 	return waste
+}
+
+func wasteReasonFor(n *NodeRow) string {
+	if n == nil {
+		return ""
+	}
+	if n.Props != nil {
+		for _, k := range []string{"waste_reason", "Reason", "reason"} {
+			if r, ok := n.Props[k].(string); ok && strings.TrimSpace(r) != "" {
+				return strings.TrimSpace(r)
+			}
+		}
+		if state, ok := n.Props["State"].(string); ok && state == "available" {
+			return "unattached resource"
+		}
+		if dc, ok := n.Props["data_classification"].(string); ok && dc == "PII" {
+			return "sovereign PII boundary"
+		}
+	}
+	switch n.Verdict {
+	case "RISK":
+		return "elevated spot / error risk"
+	case "BLOCK":
+		return "policy boundary block"
+	default:
+		return "idle / zero utilization"
+	}
+}
+
+// scrollWindow computes a [start, end) slice range that keeps cursor visible within height rows.
+func scrollWindow(cursor, total, height int) (int, int) {
+	if total <= 0 || height <= 0 {
+		return 0, 0
+	}
+	if cursor < 0 {
+		cursor = 0
+	}
+	if cursor >= total {
+		cursor = total - 1
+	}
+	if total <= height {
+		return 0, total
+	}
+	start := cursor - height/2
+	if start < 0 {
+		start = 0
+	}
+	if start+height > total {
+		start = total - height
+	}
+	return start, start + height
+}
+
+// estimateNodeCarbon estimates monthly kWh, annual kgCO2e, and grid intensity
+// using resource properties when available (falling back to standard baselines).
+func estimateNodeCarbon(n *NodeRow) (monthlyKWh, annualKg, gridFactor float64) {
+	if n == nil {
+		return 0, 0, carbon.GridCarbonIntensity("")
+	}
+	gridFactor = carbon.GridCarbonIntensity(n.Region)
+	vcpu := 2
+	ramGB := 4.0
+	storageGB := 30.0
+	if n.Props != nil {
+		if v := toFloat(n.Props["vcpu"]); v >= 1 {
+			vcpu = int(v)
+		} else if v := toFloat(n.Props["vcpus"]); v >= 1 {
+			vcpu = int(v)
+		}
+		if r := toFloat(n.Props["ram_gb"]); r > 0 {
+			ramGB = r
+		} else if r := toFloat(n.Props["memory_gb"]); r > 0 {
+			ramGB = r
+		}
+		if s := toFloat(n.Props["size_gb"]); s > 0 {
+			storageGB = s
+		}
+	}
+	rt := strings.ToLower(n.Rtype)
+	if strings.Contains(rt, "volume") || strings.Contains(rt, "disk") || strings.Contains(rt, "snapshot") || strings.Contains(rt, "bucket") {
+		monthlyKWh, annualKg = carbon.EstimateStorageCarbon(n.Region, storageGB)
+		return monthlyKWh, annualKg, gridFactor
+	}
+	monthlyKWh, annualKg = carbon.EstimateComputeCarbon(n.Region, vcpu, ramGB, storageGB)
+	return monthlyKWh, annualKg, gridFactor
 }
 
 func pad(s string, n int) string {

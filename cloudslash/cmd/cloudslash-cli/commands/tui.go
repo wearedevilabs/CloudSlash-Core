@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine"
+	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
+	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
 	"github.com/DrSkyle/cloudslash/v2/pkg/tui"
 )
 
@@ -24,28 +26,43 @@ var TuiCmd = &cobra.Command{
 	},
 }
 
+var (
+	tuiDemo          bool
+	tuiAllowUnsigned bool
+)
+
+func init() {
+	TuiCmd.Flags().BoolVar(&tuiDemo, "demo", false, "Explore the dashboard with a clearly-labelled synthetic demo environment (no provider credentials needed)")
+	TuiCmd.Flags().BoolVar(&tuiAllowUnsigned, "allow-unsigned", false, "Allow execution of unsigned local plugins (for plugin development)")
+}
+
 func runTUI(cmd *cobra.Command) {
-	ctx := context.Background()
+	baseCfg := config
+	baseCfg.Headless = false
+	baseCfg.JsonLogs = false
+	baseCfg.AllowUnsignedPlugins = tuiAllowUnsigned
 
-	cfg := config
-	cfg.Headless = false
-	cfg.JsonLogs = false
+	scanFn := func(ctx context.Context, demo bool) (*graph.Graph, error) {
+		cfg := baseCfg
+		cfg.MockMode = demo
 
-	e, err := engine.New(ctx, engine.WithConfig(cfg))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Engine init failed: %v\n", err)
-		os.Exit(1)
+		e, err := engine.New(ctx, engine.WithConfig(cfg))
+		if err != nil {
+			return nil, fmt.Errorf("engine init failed: %w", err)
+		}
+		_, g, _, runErr := e.Run(ctx)
+		if runErr != nil && runErr != engine.ErrPartialResult {
+			return g, runErr
+		}
+		if !demo && g != nil {
+			// Persist canonical snapshot (~/.cloudslash/state/latest.json) so
+			// in-TUI Horizon sync ([S]) and `cs sync` always see this scan.
+			_ = ops.SaveSnapshot(g)
+		}
+		return g, nil
 	}
 
-	fmt.Fprintln(os.Stderr, "Scanning infrastructure...")
-	_, g, _, runErr := e.Run(ctx)
-	if runErr != nil && runErr != engine.ErrPartialResult {
-		// Fall back to an empty graph so the TUI still opens.
-		fmt.Fprintf(os.Stderr, "Scan failed: %v (opening empty view)\n", runErr)
-		g = nil
-	}
-
-	m := tui.NewDashboardFromGraph(g)
+	m := tui.NewDashboardWithScanner(tuiDemo, scanFn)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)

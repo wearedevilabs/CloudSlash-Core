@@ -15,15 +15,14 @@ CloudSlash plugins run as independent out-of-process binaries that communicate w
 
 ## Building and Registering
 
-1. Build the plugin binary:
+1. Build and install into a per-plugin directory under `~/.cloudslash/plugins/`:
    ```bash
-   go build -o ~/.cloudslash/plugins/cloudslash-plugin-custom ./examples/custom-plugin
+   mkdir -p ~/.cloudslash/plugins/custom
+   go build -o ~/.cloudslash/plugins/custom/cloudslash-plugin-custom ./examples/custom-plugin
+   cp ./examples/custom-plugin/manifest.yaml ~/.cloudslash/plugins/custom/
    ```
-2. Copy `manifest.yaml` alongside the binary:
+   Or scaffold a new plugin with `cs plugin create my-plugin` and run `cs plugin dev` to compile and install automatically.
+2. Test your plugin:
    ```bash
-   cp ./examples/custom-plugin/manifest.yaml ~/.cloudslash/plugins/
-   ```
-3. Test your plugin:
-   ```bash
-   cloudslash scan --provider customcloud --region us-central
+   cs scan --allow-unsigned
    ```

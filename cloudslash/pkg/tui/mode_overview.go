@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DrSkyle/cloudslash/v2/pkg/carbon"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -18,7 +17,12 @@ func (d Dashboard) renderMode1(h int) string {
 	nodes := d.visibleNodesList()
 
 	if d.searchQuery != "" && len(d.visibleNodes) == 0 {
-		return fitFrame("No matches. Esc clears filter.", d.w, h)
+		var lines []string
+		if d.searchActive {
+			lines = append(lines, "  "+d.searchInput.View(), "")
+		}
+		lines = append(lines, "  No matches. Esc clears filter.")
+		return fitFrame(strings.Join(lines, "\n"), d.w, h)
 	}
 	if len(nodes) == 0 && d.total == 0 {
 		return d.renderZeroState(h)
@@ -29,36 +33,38 @@ func (d Dashboard) renderMode1(h int) string {
 
 	var lines []string
 
-	// Aggregate metrics
+	// Aggregate metrics from real snapshot data
 	totalCost := 0.0
 	wasteCost := 0.0
-	wasteNodes := 0
+	wasteCount := 0
 	totalCarbonKg := 0.0
+	totalGrid := 0.0
 	providers := make(map[string]int)
+	providerCost := make(map[string]float64)
 
 	for _, n := range nodes {
 		totalCost += n.Cost
 		if isNodeWaste(n) {
 			wasteCost += n.Cost
-			wasteNodes++
+			wasteCount++
 		}
-		prov := n.Prov
+		prov := strings.ToUpper(n.Prov)
 		if prov == "" {
 			prov = "UNKNOWN"
 		}
 		providers[prov]++
+		providerCost[prov] += n.Cost
 
-		// Estimate carbon via ISO/IEC 21031 engine
-		_, annualKg := carbon.EstimateComputeCarbon(n.Region, 2, 4.0, 30.0)
+		_, annualKg, grid := estimateNodeCarbon(n)
 		totalCarbonKg += annualKg
+		totalGrid += grid
 	}
 
-	// Zero-state onboarding card
 	if len(nodes) == 0 {
 		return d.renderZeroState(h)
 	}
 
-	// 1. KPI Vitals Row — Apple Pro Quiet Hairlines
+	// 1. KPI Vitals Row — real metrics only (no fabricated sparklines)
 	kpiWidth := (d.w - 8) / 5
 	if kpiWidth < 14 {
 		kpiWidth = 14
@@ -75,45 +81,49 @@ func (d Dashboard) renderMode1(h int) string {
 	if totalCost > 0 {
 		pctWaste = (wasteCost / totalCost) * 100
 	}
+	avgGrid := 0.0
+	if len(nodes) > 0 {
+		avgGrid = totalGrid / float64(len(nodes))
+	}
 
 	cardRes := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleCaption.Render("RESOURCES"),
+		StyleSlateBlue.Bold(true).Render("RESOURCES"),
 		StyleBoldWhite.Render(fmt.Sprintf("%d", len(nodes))),
-		StyleCaption.Render("nodes")))
+		StyleCaption.Render("visible")))
 
 	cardSpend := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleCaption.Render("MONTHLY SPEND"),
+		StyleViolet.Bold(true).Render("MONTHLY SPEND"),
 		StyleBoldWhite.Render(fmt.Sprintf("$%.0f", totalCost)),
-		StyleSage.Render(" ▃▅▇█")))
+		StyleCaption.Render("/mo")))
 
 	cardWaste := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleCaption.Render("WASTE IDENTIFIED"),
+		StyleTerracotta.Render("WASTE IDENTIFIED"),
 		StyleTerracotta.Render(fmt.Sprintf("$%.0f", wasteCost)),
-		StyleTerracotta.Render(fmt.Sprintf("(%.0f%%)", pctWaste))))
+		StyleOchre.Render(fmt.Sprintf("(%.0f%%)", pctWaste))))
 
 	cardCarbon := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleCaption.Render("CARBON (SCI)"),
+		StyleSage.Bold(true).Render("CARBON (SCI)"),
 		StyleSage.Render(fmt.Sprintf("%.0f kg", totalCarbonKg)),
-		StyleSlateBlue.Render("▇▆▅▃ ")))
+		StyleCaption.Render("/yr")))
 
 	cardProv := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleCaption.Render("PROVIDERS"),
-		StyleBoldWhite.Render(fmt.Sprintf("%d active", len(providers))),
-		StyleCaption.Render("100%")))
+		StyleOchre.Bold(true).Render("FINDINGS"),
+		StyleBoldWhite.Render(fmt.Sprintf("%d", wasteCount)),
+		StyleCaption.Render(fmt.Sprintf("· %d src", len(providers)))))
 
 	kpiRow := lipgloss.JoinHorizontal(lipgloss.Top, cardRes, " ", cardSpend, " ", cardWaste, " ", cardCarbon, " ", cardProv)
 	lines = append(lines, kpiRow, "")
 
-	// 2. Main split: Left 55% Top Spenders & Waste Drivers | Right 45% Multi-Vector Health
+	// 2. Main split: Left 58% Interactive Resource Tree | Right 42% Snapshot Intelligence
 	contentH := h - 6
 	if contentH < 4 {
 		contentH = 4
 	}
-	leftW := (d.w * 55) / 100
-	rightW := d.w - leftW - 3
+	leftW := (d.w * 58) / 100
+	rightW := max(20, d.w-leftW-3)
 
-	leftPane := d.renderOverviewLeft(leftW, contentH, nodes, wasteNodes, wasteCost)
-	rightPane := d.renderOverviewRight(rightW, contentH, providers, totalCarbonKg)
+	leftPane := d.renderOverviewLeft(leftW, contentH)
+	rightPane := d.renderOverviewRight(rightW, contentH, providers, providerCost, totalCarbonKg, avgGrid)
 
 	split := lipgloss.JoinHorizontal(lipgloss.Top, leftPane, " │ ", rightPane)
 	lines = append(lines, split)
@@ -127,109 +137,175 @@ func (d Dashboard) renderZeroState(h int) string {
 		BorderForeground(ColorDivider).
 		Background(ColorSurface).
 		Padding(1, 3).
-		Width(min(76, d.w-4))
+		Width(min(76, max(20, d.w-4)))
 
 	content := []string{
 		StyleTitle.Render("CloudSlash Horizon · Sovereign Infrastructure Intelligence"),
-		StyleCaption.Render(rule(min(70, d.w-12))),
+		StyleCaption.Render(rule(min(70, max(10, d.w-12)))),
 		"",
 		StyleSubtitle.Render("No infrastructure nodes found in current workspace snapshot."),
 		"",
 		StyleSage.Render("Quick Start:"),
-		"  cs init       Interactive infrastructure discovery (Docker, K8s, Cloud, etc)",
-		"  cs scan       Analyze local Terraform, Kubernetes, or container configurations",
-		"  cs watch      Start live continuous background state observer",
+		"  [D]           Load synthetic demo environment right here",
+		"  [r]           Rescan configured plugins and local sources",
+		"  cs init       Interactive plugin & source setup",
 		"",
-		StyleSubtitle.Render("Universal Coverage: Terraform · OpenTofu · AWS · GCP · Azure · K8s · Linode"),
+		StyleSubtitle.Render("All sources, analyzers, and actions are supplied by installed plugins."),
 		"",
-		StyleCaption.Render("Press [7] to inspect installed plugins · Press [?] for keyboard shortcuts"),
+		StyleCaption.Render("Press [7] to manage plugins · Press [?] for keyboard shortcuts"),
+	}
+	if d.scanErr != "" {
+		content = append(content, "", StyleOchre.Render("Last scan note: "+truncStr(d.scanErr, 64)))
 	}
 
 	rendered := box.Render(strings.Join(content, "\n"))
-	return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, rendered)
+	return fitFrame(lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, rendered), d.w, h)
 }
 
-func (d Dashboard) renderOverviewLeft(w, h int, nodes []*NodeRow, wasteNodes int, wasteCost float64) string {
+// renderOverviewLeft renders the interactive, scrollable resource tree synced with d.treeCursor.
+func (d Dashboard) renderOverviewLeft(w, h int) string {
 	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("INFRASTRUCTURE SPEND & ALLOCATION"))
+	sortTag := StyleCaption.Render(fmt.Sprintf("sort:%s", d.SortMode))
+	title := StyleBoldWhite.Render("INFRASTRUCTURE TREE") + "  " + sortTag
+	lines = append(lines, title)
 	lines = append(lines, StyleCaption.Render(rule(w-2)))
 
-	// Sort nodes by cost descending
-	sorted := make([]*NodeRow, len(nodes))
-	copy(sorted, nodes)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Cost > sorted[j].Cost
-	})
-
-	maxRows := h - 4
-	if maxRows < 1 {
-		maxRows = 1
+	if d.searchActive {
+		lines = append(lines, "  "+d.searchInput.View())
+	} else if d.searchQuery != "" {
+		lines = append(lines, StyleCaption.Render(fmt.Sprintf("  Filter: %q (Esc clears)", d.searchQuery)))
 	}
 
-	header := StyleTableHeader.Render(fmt.Sprintf("%s %s %s %s",
-		padCol("RESOURCE", 28),
-		padCol("TYPE", 12),
-		padCol("COST/MO", 12),
+	nameW := max(16, w-26)
+	header := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s",
+		padCol("RESOURCE / GROUP", nameW),
+		padCol("COST/MO", 10),
 		"STATUS"))
 	lines = append(lines, header)
 
-	for i := 0; i < len(sorted) && i < maxRows; i++ {
-		n := sorted[i]
-		name := n.Name
-		if name == "" {
-			name = n.shortID()
-		}
-		status := StyleSage.Render("optimal")
-		if isNodeWaste(n) {
-			status = StyleTerracotta.Render("waste")
-		} else if n.Verdict == "RISK" || n.Verdict == "FLAG" {
-			status = StyleOchre.Render("review")
+	listH := max(1, h-len(lines))
+	start, end := scrollWindow(d.treeCursor, len(d.visibleNodes), listH)
+
+	for i := start; i < end; i++ {
+		node := d.visibleNodes[i]
+		isCursor := i == d.treeCursor
+		cursor := "  "
+		if isCursor {
+			cursor = StyleSage.Render("> ")
 		}
 
-		line := fmt.Sprintf("%s %s %s %s",
-			padCol(truncStr(name, 26), 28),
-			padCol(truncStr(n.Rtype, 10), 12),
-			padCol(fmt.Sprintf("$%.2f", n.Cost), 12),
-			status)
-		lines = append(lines, line)
+		var row string
+		if node.Resource != nil {
+			n := node.Resource
+			name := n.Name
+			if name == "" {
+				name = n.shortID()
+			}
+			indent := "    "
+			label := truncStr(indent+name, nameW)
+			costStr := formatCost(n.Cost, 10)
+			status := n.verdictStr()
+			row = fmt.Sprintf("%s%s %s %s", cursor, padCol(label, nameW), costStr, status)
+		} else {
+			count := d.countDescendants(node)
+			ind := "[+] "
+			if node.Expanded || d.searchQuery != "" {
+				ind = "[-] "
+			}
+			prefix := ind
+			if node.Level == 1 {
+				prefix = "  " + ind
+			}
+			style := StyleOchre
+			if node.Level == 1 {
+				style = StyleSage
+			}
+			label := fmt.Sprintf("%s%s (%d)", prefix, node.Label, count)
+			row = cursor + style.Render(truncStr(label, max(10, w-4)))
+		}
+
+		if isCursor {
+			row = StyleCursorRow.Width(max(1, w-1)).Render(row)
+		}
+		lines = append(lines, row)
 	}
 
 	return fitFrame(strings.Join(lines, "\n"), w, h)
 }
 
-func (d Dashboard) renderOverviewRight(w, h int, providers map[string]int, totalCarbonKg float64) string {
+func (d Dashboard) renderOverviewRight(w, h int, providers map[string]int, providerCost map[string]float64, totalCarbonKg, avgGrid float64) string {
 	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("MULTI-VECTOR HEURISTIC ENGINE"))
+	lines = append(lines, StyleBoldWhite.Render("SNAPSHOT INTELLIGENCE"))
 	lines = append(lines, StyleCaption.Render(rule(w-2)))
-	lines = append(lines, "")
 
-	// Only render vectors backed by the current snapshot. Unsupported values
-	// must remain explicit rather than looking like measured telemetry.
-	lines = append(lines, StyleSage.Render("· FinOps & Workload Tetris"))
-	lines = append(lines, StyleCaption.Render("  Spot risk and packing efficiency require provider metrics."))
-	lines = append(lines, "")
-
-	lines = append(lines, StyleSage.Render("· GreenOps (ISO/IEC 21031:2024)"))
-	lines = append(lines, fmt.Sprintf("  Carbon Velocity : %s", StyleBoldWhite.Render(fmt.Sprintf("%.1f kgCO2e/yr", totalCarbonKg))))
-	lines = append(lines, StyleCaption.Render("  Grid intensity: unavailable in this snapshot"))
-	lines = append(lines, "")
-
-	lines = append(lines, StyleSage.Render("· Network & Sovereignty"))
-	lines = append(lines, StyleCaption.Render("  Egress analysis requires topology edges and provider pricing."))
-	lines = append(lines, "")
-
-	lines = append(lines, StyleCaption.Render("Discovered provider allocation:"))
-	total := 0
-	for _, count := range providers {
-		total += count
+	// Provider breakdown (deterministic order by count desc, then name)
+	type provRow struct {
+		name  string
+		count int
+		cost  float64
 	}
-	if total == 0 {
-		lines = append(lines, "  "+StyleCaption.Render("No provider resources in this snapshot."))
+	var pRows []provRow
+	totalCount := 0
+	for p, c := range providers {
+		pRows = append(pRows, provRow{name: p, count: c, cost: providerCost[p]})
+		totalCount += c
+	}
+	sort.Slice(pRows, func(i, j int) bool {
+		if pRows[i].cost != pRows[j].cost {
+			return pRows[i].cost > pRows[j].cost
+		}
+		if pRows[i].count != pRows[j].count {
+			return pRows[i].count > pRows[j].count
+		}
+		return pRows[i].name < pRows[j].name
+	})
+
+	lines = append(lines, StyleSage.Render("· Provider Allocation"))
+	if totalCount == 0 {
+		lines = append(lines, "  "+StyleCaption.Render("No provider resources in snapshot."))
 	} else {
-		for provider, count := range providers {
-			lines = append(lines, fmt.Sprintf("  %-12s %d resources (%.0f%%)", provider, count, float64(count)/float64(total)*100))
+		barW := min(12, max(6, w-34))
+		for i, p := range pRows {
+			if i >= 4 {
+				lines = append(lines, StyleCaption.Render(fmt.Sprintf("  +%d more providers", len(pRows)-4)))
+				break
+			}
+			ratio := float64(p.count) / float64(totalCount)
+			bar := RenderProgressBar(ratio, barW, StyleSage)
+			lines = append(lines, fmt.Sprintf("  %-8s %s %3d · $%.0f/mo",
+				truncStr(p.name, 8), bar, p.count, p.cost))
 		}
 	}
+
+	// Top Waste Drivers
+	lines = append(lines, "", StyleTerracotta.Render("· Top Waste Drivers"))
+	waste := d.wasteNodes()
+	if len(waste) == 0 {
+		lines = append(lines, "  "+StyleSage.Render("Zero waste findings in current snapshot."))
+	} else {
+		for i := 0; i < len(waste) && i < 4; i++ {
+			n := waste[i]
+			name := n.Name
+			if name == "" {
+				name = n.shortID()
+			}
+			lines = append(lines, fmt.Sprintf("  %s %s",
+				padCol(truncStr(name, max(12, w-16)), max(12, w-16)),
+				StyleTerracotta.Render(fmt.Sprintf("$%.0f/mo", n.Cost))))
+		}
+	}
+
+	// GreenOps & Topology summary
+	lines = append(lines, "", StyleSage.Render("· GreenOps & Topology"))
+	lines = append(lines, fmt.Sprintf("  SCI Emissions : %s (avg %.0f gCO2/kWh)",
+		StyleBoldWhite.Render(fmt.Sprintf("%.1f kg/yr", totalCarbonKg)), avgGrid))
+	planActions := 0
+	if d.localPlan != nil {
+		planActions = len(d.localPlan.Actions)
+	}
+	lines = append(lines, fmt.Sprintf("  Links / Plan  : %d links · %d staged actions",
+		len(d.conns), planActions))
+	lines = append(lines, fmt.Sprintf("  Audit Ledger  : %d local events", len(d.sauLog)))
 
 	return fitFrame(strings.Join(lines, "\n"), w, h)
 }

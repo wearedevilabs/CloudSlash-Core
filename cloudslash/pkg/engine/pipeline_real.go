@@ -487,8 +487,7 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 			}
 		}
 
-		// Phase 6: Reporting removed — the live React Web UI and TUI now own all presentation.
-		// Waste summary is broadcast to the daemon WebSocket stream in real time.
+		// Presentation is handled by the interactive TUI and Horizon web UI.
 
 		if e.config.SlackWebhook != "" && e.config.Headless {
 			e.Logger.Info("Transmitting Cost Report to Slack")

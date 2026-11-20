@@ -527,24 +527,15 @@ func validateResourceID(id string) bool {
 }
 
 func isValidProvider(provider string) bool {
-	validProviders := map[string]bool{
-		"aws":        true,
-		"azure":      true,
-		"gcp":        true,
-		"kubernetes": true,
-		"alibaba":    true,
-		"oracle":     true,
-		"ibm":        true,
-		"canonical":  true,
-		"core":       true,
+	if strings.TrimSpace(provider) == "" {
+		return false
 	}
-
-	return validProviders[strings.ToLower(provider)]
+	matched, _ := regexp.MatchString(`^[a-z0-9][a-z0-9._-]*$`, strings.ToLower(provider))
+	return matched
 }
 
 func isValidRegion(region string) bool {
-	// Region should follow standard format
-	matched, _ := regexp.MatchString(`^[a-z]{2}(-[a-z]{2}-[0-9]+)?(\.[a-z]{2})?$`, region)
+	matched, _ := regexp.MatchString(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$`, region)
 	return matched
 }
 
