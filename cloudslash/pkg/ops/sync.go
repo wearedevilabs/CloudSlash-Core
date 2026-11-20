@@ -46,6 +46,7 @@ type SyncResult struct {
 	DryRun       bool   // payload was built but not sent
 	Payload      []byte // the payload JSON (pretty-printed for dry-run)
 	SnapshotID   string // server-assigned snapshot id on success
+	ScanJobID    string // server-assigned Core scan import job id, if canonical snapshot was accepted
 	DashboardURL string // where to view the synced snapshot
 	StatusCode   int    // HTTP status of the sync attempt
 
@@ -118,7 +119,7 @@ func Sync(ctx context.Context, in SyncInput) (*SyncResult, error) {
 		return res, nil
 	}
 
-	// --- POST to Horizon ---------------------------------------------------
+	// --- POST to Horizon /v1/sync -----------------------------------------
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("encoding sync payload: %w", err)
@@ -149,13 +150,67 @@ func Sync(ctx context.Context, in SyncInput) (*SyncResult, error) {
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusCreated:
 		res.SnapshotID = ExtractSnapshotID(respBody)
-		res.DashboardURL = config.HorizonAppURL() + "/dashboard"
+		res.DashboardURL = config.HorizonAppURL() + "/#/Dashboard"
+		// Also queue the canonical Core snapshot into /v1/scans/import so it
+		// immediately powers Overview, Infrastructure, Findings, and Plans.
+		if jobID := importCanonicalSnapshot(ctx, client, apiURL, token.AccessToken, rawSnapshot); jobID != "" {
+			res.ScanJobID = jobID
+		}
 	case http.StatusUnauthorized:
 		res.Expired = true
 	default:
 		return res, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 	return res, nil
+}
+
+// importCanonicalSnapshot submits the embedded canonical core.Snapshot (if
+// present) to POST /v1/scans/import. Best-effort: older Horizon deployments or
+// quota limits never break the primary /v1/sync flow.
+func importCanonicalSnapshot(ctx context.Context, client *http.Client, apiURL, accessToken string, rawSnapshot []byte) string {
+	var envelope struct {
+		CoreDigest        string          `json:"core_digest"`
+		CanonicalSnapshot json.RawMessage `json:"canonical_snapshot"`
+	}
+	if err := json.Unmarshal(rawSnapshot, &envelope); err != nil || len(envelope.CanonicalSnapshot) == 0 {
+		return ""
+	}
+	importBody, err := json.Marshal(struct {
+		Snapshot json.RawMessage `json:"snapshot"`
+	}{Snapshot: envelope.CanonicalSnapshot})
+	if err != nil {
+		return ""
+	}
+	key := "cli-sync-" + envelope.CoreDigest
+	if len(key) > 120 {
+		key = key[:120]
+	}
+	if envelope.CoreDigest == "" {
+		key = fmt.Sprintf("cli-sync-%d", time.Now().UnixNano())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL+"/v1/scans/import", bytes.NewReader(importBody))
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", key)
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return ""
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var out struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(body, &out) == nil {
+		return out.ID
+	}
+	return ""
 }
 
 // ExtractSyncProvider plucks the "provider" key from a snapshot JSON blob.

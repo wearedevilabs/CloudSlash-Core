@@ -73,9 +73,15 @@ func runSync(cmd *cobra.Command, args []string) error {
 			syncSuccess.Render("✓"),
 			syncSuccess.Render(res.SnapshotID),
 		)
+		if res.ScanJobID != "" {
+			fmt.Println(syncDim.Render("  Analysis queued: " + res.ScanJobID))
+		}
 		fmt.Println(syncDim.Render("  View at: " + res.DashboardURL))
 	default:
 		fmt.Printf("%s Synced to Horizon\n", syncSuccess.Render("✓"))
+		if res.ScanJobID != "" {
+			fmt.Println(syncDim.Render("  Analysis queued: " + res.ScanJobID))
+		}
 		fmt.Println(syncDim.Render("  View at: " + res.DashboardURL))
 	}
 	return nil

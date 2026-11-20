@@ -45,14 +45,15 @@ func SaveSnapshot(g *graph.Graph) error {
 		Properties   map[string]interface{} `json:"properties"`
 	}
 	snapshot := struct {
-		SchemaVersion string     `json:"schema_version"`
-		SyncedAt      time.Time  `json:"synced_at"`
-		Provider      string     `json:"provider"`
-		CoreVersion   string     `json:"core_version"`
-		CoreDigest    string     `json:"core_digest"`
-		State         core.State `json:"state"`
-		Resources     []resource `json:"resources"`
-		Edges         []edge     `json:"edges"`
+		SchemaVersion     string         `json:"schema_version"`
+		SyncedAt          time.Time      `json:"synced_at"`
+		Provider          string         `json:"provider"`
+		CoreVersion       string         `json:"core_version"`
+		CoreDigest        string         `json:"core_digest"`
+		State             core.State     `json:"state"`
+		CanonicalSnapshot *core.Snapshot `json:"canonical_snapshot,omitempty"`
+		Resources         []resource     `json:"resources"`
+		Edges             []edge         `json:"edges"`
 	}{SchemaVersion: SyncSchemaVersion, SyncedAt: time.Now().UTC(), Resources: []resource{}, Edges: []edge{}}
 
 	providers := map[string]struct{}{}
@@ -122,6 +123,8 @@ func SaveSnapshot(g *graph.Graph) error {
 	snapshot.CoreVersion = canonical.CoreVersion
 	snapshot.CoreDigest = canonical.Digest
 	snapshot.State = canonical.State
+	canonicalCopy := canonical
+	snapshot.CanonicalSnapshot = &canonicalCopy
 	sort.Slice(snapshot.Resources, func(i, j int) bool { return snapshot.Resources[i].CRN < snapshot.Resources[j].CRN })
 	sort.Slice(snapshot.Edges, func(i, j int) bool {
 		a, b := snapshot.Edges[i], snapshot.Edges[j]

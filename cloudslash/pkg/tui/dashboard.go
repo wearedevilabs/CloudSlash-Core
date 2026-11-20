@@ -401,6 +401,8 @@ type Dashboard struct {
 	horizonPlans       []ops.HorizonPlanSummary
 	horizonPlansLoaded bool
 	horizonPlanErr     string
+	horizonCursor      int
+	horizonFocus       bool
 
 	// Active config values
 	cfgVals map[string]string
@@ -990,9 +992,12 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				d.horizonLoggedIn = true
 				d.horizonLastSnap = msg.result.SnapshotID
-				if msg.result.SnapshotID != "" {
+				switch {
+				case msg.result.ScanJobID != "":
+					cmds = append(cmds, d.setStatus("Synced to Horizon · scan "+msg.result.ScanJobID))
+				case msg.result.SnapshotID != "":
 					cmds = append(cmds, d.setStatus("Synced to Horizon · snapshot "+msg.result.SnapshotID))
-				} else {
+				default:
 					cmds = append(cmds, d.setStatus("Synced snapshot to Horizon"))
 				}
 				cmds = append(cmds, loadHorizonPlansCmd())
@@ -1011,9 +1016,13 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.result.NotLoggedIn || msg.result.Expired {
 				d.horizonLoggedIn = false
 				d.horizonPlans = nil
+				d.horizonCursor = 0
 			} else {
 				d.horizonLoggedIn = true
 				d.horizonPlans = msg.result.Plans
+				if d.horizonCursor >= len(d.horizonPlans) {
+					d.horizonCursor = max(0, len(d.horizonPlans)-1)
+				}
 			}
 		}
 		return d, nil
@@ -2180,19 +2189,57 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 		if d.localPlan != nil {
 			planCount = len(d.localPlan.Actions)
 		}
+		focusHorizon := (d.horizonFocus || planCount == 0) && len(d.horizonPlans) > 0
+		selectedHorizonID := func() string {
+			if len(d.horizonPlans) == 0 {
+				return ""
+			}
+			if d.horizonCursor >= 0 && d.horizonCursor < len(d.horizonPlans) {
+				return d.horizonPlans[d.horizonCursor].ID
+			}
+			for _, hp := range d.horizonPlans {
+				if hp.ExecutionState == "pending_execution" || hp.Status == "completed" {
+					return hp.ID
+				}
+			}
+			return d.horizonPlans[0].ID
+		}
 		switch k {
+		case "H":
+			if len(d.horizonPlans) > 0 {
+				d.horizonFocus = !d.horizonFocus
+				if d.horizonFocus {
+					*cmds = append(*cmds, d.setStatus("Focus: Horizon signed plans ([R] dry-run · [X] apply)"))
+				} else {
+					*cmds = append(*cmds, d.setStatus("Focus: local staged plan"))
+				}
+			}
 		case "j", "down":
-			if planCount > 0 && d.planCursor < planCount-1 {
+			if focusHorizon {
+				if d.horizonCursor < len(d.horizonPlans)-1 {
+					d.horizonCursor++
+				}
+			} else if planCount > 0 && d.planCursor < planCount-1 {
 				d.planCursor++
 			}
 		case "k", "up":
-			if d.planCursor > 0 {
+			if focusHorizon {
+				if d.horizonCursor > 0 {
+					d.horizonCursor--
+				}
+			} else if d.planCursor > 0 {
 				d.planCursor--
 			}
 		case "g":
-			d.planCursor = 0
+			if focusHorizon {
+				d.horizonCursor = 0
+			} else {
+				d.planCursor = 0
+			}
 		case "G":
-			if planCount > 0 {
+			if focusHorizon {
+				d.horizonCursor = len(d.horizonPlans) - 1
+			} else if planCount > 0 {
 				d.planCursor = planCount - 1
 			}
 		case "p":
@@ -2204,7 +2251,11 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 				*cmds = append(*cmds, d.setStatus("Plan written to "+path))
 			}
 		case "enter":
-			if planCount > 0 && d.planCursor < planCount {
+			if focusHorizon {
+				if id := selectedHorizonID(); id != "" {
+					*cmds = append(*cmds, reviewHorizonPlanCmd(id, true))
+				}
+			} else if planCount > 0 && d.planCursor < planCount {
 				act := d.localPlan.Actions[d.planCursor]
 				d.selected = &NodeRow{ID: act.CRN, Name: act.CRN, Rtype: act.ResourceType, Cost: act.EstCostSavingsUSD}
 				a := Action{ID: act.Action, Label: strings.ToUpper(act.Action), Dangerous: true}
@@ -2228,17 +2279,16 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 		case "f":
 			*cmds = append(*cmds, loadHorizonPlansCmd(), d.setStatus("Refreshing Horizon signed plans..."))
 		case "R":
-			targetID := ""
-			for _, hp := range d.horizonPlans {
-				if hp.ExecutionState == "pending_execution" || hp.Status == "completed" {
-					targetID = hp.ID
-					break
-				}
-			}
-			if targetID == "" {
-				*cmds = append(*cmds, d.setStatus("No pending Horizon signed plan available — press [f] to refresh"))
+			if targetID := selectedHorizonID(); targetID == "" {
+				*cmds = append(*cmds, d.setStatus("No Horizon signed plan available — press [f] to refresh"))
 			} else {
 				*cmds = append(*cmds, reviewHorizonPlanCmd(targetID, true))
+			}
+		case "X":
+			if targetID := selectedHorizonID(); targetID == "" {
+				*cmds = append(*cmds, d.setStatus("No Horizon signed plan available — press [f] to refresh"))
+			} else {
+				*cmds = append(*cmds, reviewHorizonPlanCmd(targetID, false))
 			}
 		}
 

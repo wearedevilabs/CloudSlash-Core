@@ -91,7 +91,12 @@ func (d Dashboard) renderMode6(h int) string {
 	}
 
 	// Section 2: Horizon SaaS Signed Plan Handoffs (GET /v1/plans)
-	lines = append(lines, "", StyleIndigo.Render("  HORIZON SAAS SIGNED PLAN HANDOFFS"))
+	focusHorizon := (d.horizonFocus || actionCount == 0) && len(d.horizonPlans) > 0
+	horizonTitle := "  HORIZON SAAS SIGNED PLAN HANDOFFS"
+	if focusHorizon {
+		horizonTitle += " [ACTIVE]"
+	}
+	lines = append(lines, "", StyleIndigo.Render(horizonTitle))
 	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
 	switch {
 	case d.horizonPlanErr != "":
@@ -102,13 +107,14 @@ func (d Dashboard) renderMode6(h int) string {
 		lines = append(lines, StyleSubtitle.Render("  Connected to Horizon · no signed plan handoffs queued. Press [S] to sync snapshot or [f] to refresh."))
 	default:
 		hpHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
-			padCol("PLAN ID", 24),
+			padCol("PLAN ID", 22),
 			padCol("STATE", 19),
+			padCol("CHANGES", 9),
 			padCol("ASSIGNEE", 18),
-			padCol("EXPIRES", 13),
-			"COMMAND"))
+			"EXPIRES"))
 		lines = append(lines, hpHeader)
-		for i := 0; i < len(d.horizonPlans) && i < horizonH; i++ {
+		startH, endH := scrollWindow(d.horizonCursor, len(d.horizonPlans), horizonH)
+		for i := startH; i < endH; i++ {
 			hp := d.horizonPlans[i]
 			state := hp.ExecutionState
 			if state == "" {
@@ -129,16 +135,35 @@ func (d Dashboard) renderMode6(h int) string {
 			} else if hp.AssigneeID != "" {
 				assignee = hp.AssigneeID
 			}
+			changes := "—"
+			if hp.ActionCount > 0 {
+				changes = fmt.Sprintf("%d", hp.ActionCount)
+			}
 			exp := "—"
 			if !hp.ExpiresAt.IsZero() {
 				exp = hp.ExpiresAt.Format("01-02 15:04")
 			}
-			lines = append(lines, fmt.Sprintf("  %s %s %s %s %s",
-				padCol(truncStr(hp.ID, 22), 24),
+			prefix := "  "
+			if i == d.horizonCursor {
+				prefix = StyleSage.Render("> ")
+			}
+			row := fmt.Sprintf("%s%s %s %s %s %s",
+				prefix,
+				padCol(truncStr(hp.ID, 20), 22),
 				padCol(stateStyle.Render(state), 19),
+				padCol(changes, 9),
 				padCol(truncStr(assignee, 16), 18),
-				padCol(exp, 13),
-				StyleCaption.Render("cs remediate --plan-id="+truncStr(hp.ID, 12))))
+				exp)
+			if focusHorizon && i == d.horizonCursor {
+				row = StyleCursorRow.Width(max(1, d.w-2)).Render(row)
+			}
+			lines = append(lines, row)
+		}
+		if d.horizonCursor >= 0 && d.horizonCursor < len(d.horizonPlans) {
+			sel := d.horizonPlans[d.horizonCursor]
+			if sel.AssignmentNote != "" {
+				lines = append(lines, StyleSubtitle.Render("  Note: \""+truncStr(sel.AssignmentNote, max(20, d.w-14))+"\""))
+			}
 		}
 	}
 
@@ -166,7 +191,7 @@ func (d Dashboard) renderMode6(h int) string {
 		}
 	}
 
-	lines = append(lines, "", StyleCaption.Render("  [Enter] Draft  ·  [p] Plan  ·  [w] Save JSON  ·  [S] Sync Horizon  ·  [f] Fetch plans  ·  [R] Review signed plan  ·  [h] Audit"))
+	lines = append(lines, "", StyleCaption.Render("  [H] Switch focus  ·  [p] Local plan  ·  [S] Sync Horizon  ·  [f] Fetch plans  ·  [R] Dry-run plan  ·  [X] Apply plan  ·  [h] Audit"))
 
 	return fitFrame(strings.Join(lines, "\n"), d.w, h)
 }

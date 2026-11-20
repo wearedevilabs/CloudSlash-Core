@@ -327,7 +327,8 @@ func TestHorizonSyncAndSignedPlanHandoffs(t *testing.T) {
 
 	m, _ = d.Update(horizonPlansMsg{result: &ops.ListHorizonPlansResult{
 		Plans: []ops.HorizonPlanSummary{
-			{ID: "plan-signed-42", Status: "completed", ExecutionState: "pending_execution"},
+			{ID: "plan-signed-42", Status: "completed", ExecutionState: "pending_execution", ActionCount: 3, AssigneeName: "Alex Rivera", AssignmentNote: "Dry-run in staging first"},
+			{ID: "plan-signed-99", Status: "completed", ExecutionState: "pending_execution", ActionCount: 1, AssigneeName: "Maya Chen", AssignmentNote: "Safe to apply after backup"},
 		},
 	}})
 	d = m.(Dashboard)
@@ -336,7 +337,20 @@ func TestHorizonSyncAndSignedPlanHandoffs(t *testing.T) {
 	if !strings.Contains(view, "● horizon") {
 		t.Fatal("top chrome did not show connected Horizon indicator")
 	}
-	if !strings.Contains(view, "plan-signed-42") || !strings.Contains(view, "pending_execution") {
-		t.Fatalf("Ledger view did not render Horizon signed plan handoff:\n%s", view)
+	if !strings.Contains(view, "plan-signed-42") || !strings.Contains(view, "Alex Rivera") || !strings.Contains(view, "Dry-run in staging first") {
+		t.Fatalf("Ledger view did not render Horizon signed plan handoff with assignee & note:\n%s", view)
+	}
+
+	// Switch focus to Horizon plans ([H]) and move cursor down (j) to plan #2.
+	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'H'}})
+	d = m.(Dashboard)
+	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	d = m.(Dashboard)
+	if d.horizonCursor != 1 {
+		t.Fatalf("horizonCursor = %d, want 1", d.horizonCursor)
+	}
+	view2 := d.View()
+	if !strings.Contains(view2, "Safe to apply after backup") {
+		t.Fatalf("expected second Horizon plan note after moving cursor:\n%s", view2)
 	}
 }
