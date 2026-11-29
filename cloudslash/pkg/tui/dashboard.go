@@ -348,10 +348,13 @@ type Dashboard struct {
 	subView        string // "" | connDetail | egress | history | revert | chooseAction | confirmAction | actionReview
 	inspectorFocus bool   // true when Tab focuses the right-hand inspector in ModeResources
 
-	// Modal sheets (Apple-style floating overlays)
-	helpOpen    bool
-	supportOpen bool
-	aiOpen      bool
+	// Modal sheets (floating overlays)
+	helpOpen      bool
+	supportOpen   bool
+	paletteOpen   bool
+	paletteQuery  string
+	paletteCursor int
+	aiOpen        bool
 
 	// Async scan & demo mode state
 	graph    *graph.Graph
@@ -1066,6 +1069,20 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return d, tea.Quit
 		}
 
+		// Command Palette toggle (: or Ctrl+P)
+		if (k == ":" || k == "ctrl+p") && !d.searchActive && !d.pluginInstallActive && !d.paletteOpen && d.subView == "" {
+			d.paletteOpen = true
+			d.paletteQuery = ""
+			d.paletteCursor = 0
+			d.helpOpen = false
+			d.supportOpen = false
+			return d, nil
+		}
+
+		if d.paletteOpen {
+			return d.updatePalette(msg, &cmds)
+		}
+
 		// Help modal toggle
 		if k == "?" && !d.searchActive && !d.pluginInstallActive {
 			d.helpOpen = !d.helpOpen
@@ -1091,7 +1108,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Text inputs own keys when active
-		if (d.mode == ModeOverview || d.mode == ModeResources) && d.searchActive {
+		if (d.mode == ModeOverview || d.mode == ModeResources || d.mode == ModeWaste) && d.searchActive {
 			return d.updateMode(msg, &cmds)
 		}
 		if d.mode == ModePlugins && d.pluginInstallActive {
@@ -1223,13 +1240,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return d, tea.Batch(cmds...)
 
 	case tea.MouseMsg:
-		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && msg.Y == 1 {
-			if mode, ok := d.modeAtTabX(msg.X); ok {
-				d.switchToMode(mode, &cmds)
-				return d, tea.Batch(cmds...)
-			}
-		}
-		return d, nil
+		return d.handleMouse(msg, &cmds)
 
 	case nodesLoadedMsg:
 		if len(msg.nodes) > 0 {
@@ -2456,7 +2467,10 @@ func (d Dashboard) View() string {
 
 	baseView := fitFrame(lipgloss.JoinVertical(lipgloss.Left, chrome, fitFrame(main, d.w, mainH), status), d.w, d.h)
 
-	if d.helpOpen {
+	if d.paletteOpen {
+		modal := d.renderCommandPalette()
+		baseView = fitFrame(lipgloss.Place(d.w, d.h, lipgloss.Center, lipgloss.Center, modal), d.w, d.h)
+	} else if d.helpOpen {
 		modal := d.renderHelpModal()
 		baseView = fitFrame(lipgloss.Place(d.w, d.h, lipgloss.Center, lipgloss.Center, modal), d.w, d.h)
 	} else if d.supportOpen {
@@ -2585,6 +2599,7 @@ func (d Dashboard) renderStatus() string {
 	pairs := [][2]string{
 		{"1-7/Tab", "tabs"},
 		{"j/k", "nav"},
+		{":", "commands"},
 		{"/", "filter"},
 		{"s", "sort"},
 		{"?", "help"},

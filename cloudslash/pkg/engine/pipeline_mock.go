@@ -15,9 +15,13 @@ import (
 )
 
 func runMockMode(ctx context.Context, e *Engine) {
-	fmt.Println("[mock] Seeding demo graph with 10,000 nodes...")
+	if e.config.Headless {
+		fmt.Println("[mock] Seeding demo graph with 10,000 nodes...")
+	}
 	graph.GenerateChaosGraph(e.Graph, 10_000)
-	fmt.Println("[mock] Demo graph ready. Running heuristics...")
+	if e.config.Headless {
+		fmt.Println("[mock] Demo graph ready. Running heuristics...")
+	}
 
 	// Register heuristics — only the cloud-agnostic heuristics live in the core;
 	// provider-specific heuristics run inside the provider plugins.
@@ -96,7 +100,9 @@ func runMockMode(ctx context.Context, e *Engine) {
 		e.OnGraphReady(payload)
 	}
 
-	fmt.Printf("[mock] Done. %d nodes ready.\n", len(rawNodes))
+	if e.config.Headless {
+		fmt.Printf("[mock] Done. %d nodes ready.\n", len(rawNodes))
+	}
 
 	// Slack notification (headless CI mode).
 	var slackClient *notifier.SlackClient
