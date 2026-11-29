@@ -84,10 +84,7 @@ func (d Dashboard) renderTreeView(w, h int) string {
 
 		if node.Resource != nil {
 			n := node.Resource
-			label := n.Name
-			if label == "" {
-				label = n.shortID()
-			}
+			label := friendlyResourceName(n, max(8, nameW-6))
 			indent := "    "
 			idCol := padCol(truncStr(indent+label, max(8, nameW-2)), max(8, nameW-2))
 			costCol := formatCost(n.Cost, 10)

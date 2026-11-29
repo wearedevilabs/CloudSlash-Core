@@ -283,6 +283,30 @@ func formatKeyHints(pairs [][2]string) string {
 	return strings.Join(parts, sepStyle.Render("  ·  "))
 }
 
+// friendlyResourceName extracts a readable short resource name from a NodeRow,
+// avoiding identical truncated "crn:devi:aws:..." prefixes in tables and trees.
+func friendlyResourceName(n *NodeRow, maxLen int) string {
+	if n == nil {
+		return ""
+	}
+	name := strings.TrimSpace(n.Name)
+	if name == "" {
+		name = n.shortID()
+	}
+	if strings.HasPrefix(name, "crn:") {
+		parts := strings.Split(name, ":")
+		last := parts[len(parts)-1]
+		if last != "" {
+			if len(parts) >= 2 && parts[len(parts)-2] != "" && !strings.HasPrefix(parts[len(parts)-2], "0000") {
+				name = parts[len(parts)-2] + "/" + last
+			} else {
+				name = last
+			}
+		}
+	}
+	return truncStr(name, maxLen)
+}
+
 // ── Visual Data Density & Telemetry Primitives ──────────────────────────────────
 
 var sparkBlocks = []rune{' ', '▂', '▃', '▄', '▅', '▆', '▇', '█'}

@@ -84,7 +84,7 @@ func (d Dashboard) renderMode6(h int) string {
 				padCol(fmt.Sprintf("$%.2f/mo", act.EstCostSavingsUSD), 14),
 				truncStr(reason, max(10, d.w-80)))
 			if i == d.planCursor {
-				row = StyleCursorRow.Width(max(1, d.w-2)).Render(row)
+				row = highlightRow(row, max(1, d.w-2))
 			}
 			lines = append(lines, row)
 		}
@@ -155,7 +155,7 @@ func (d Dashboard) renderMode6(h int) string {
 				padCol(truncStr(assignee, 16), 18),
 				exp)
 			if focusHorizon && i == d.horizonCursor {
-				row = StyleCursorRow.Width(max(1, d.w-2)).Render(row)
+				row = highlightRow(row, max(1, d.w-2))
 			}
 			lines = append(lines, row)
 		}
@@ -191,7 +191,7 @@ func (d Dashboard) renderMode6(h int) string {
 		}
 	}
 
-	lines = append(lines, "", StyleCaption.Render("  [H] Switch focus  ·  [p] Local plan  ·  [S] Sync Horizon  ·  [f] Fetch plans  ·  [R] Dry-run plan  ·  [X] Apply plan  ·  [h] Audit"))
+	lines = append(lines, "", StyleCaption.Render("  [H] Focus  ·  [p] Local plan  ·  [S] Sync  ·  [f] Fetch  ·  [R] Dry-run  ·  [X] Apply  ·  [h] Audit"))
 
 	return fitFrame(strings.Join(lines, "\n"), d.w, h)
 }

@@ -61,7 +61,7 @@ func (d Dashboard) renderMode5(h int) string {
 			padCol(fmt.Sprintf("$%.2f", c.CostMo), 14),
 			status)
 		if i == d.selConn {
-			line = StyleCursorRow.Width(max(1, d.w-2)).Render(line)
+			line = highlightRow(line, max(1, d.w-2))
 		}
 		lines = append(lines, line)
 	}

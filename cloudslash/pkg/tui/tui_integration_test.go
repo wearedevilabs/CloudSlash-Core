@@ -88,7 +88,7 @@ func TestOverviewIsInteractiveAndFreeOfFakeSparklines(t *testing.T) {
 	if strings.Contains(view, "▃▅▇█") || strings.Contains(view, "▇▆▅▃") {
 		t.Fatal("overview still contains fabricated static sparklines")
 	}
-	if !strings.Contains(view, "> ") {
+	if !strings.Contains(view, "▌ ") && !strings.Contains(view, "> ") {
 		t.Fatal("overview tree does not show visible cursor highlight")
 	}
 

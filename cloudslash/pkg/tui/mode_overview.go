@@ -74,7 +74,6 @@ func (d Dashboard) renderMode1(h int) string {
 	cardStyle := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(ColorDivider).
-		Background(ColorSurface).
 		Padding(0, 1).
 		Width(kpiWidth)
 
@@ -203,10 +202,7 @@ func (d Dashboard) renderOverviewLeft(w, h int) string {
 		var row string
 		if node.Resource != nil {
 			n := node.Resource
-			name := n.Name
-			if name == "" {
-				name = n.shortID()
-			}
+			name := friendlyResourceName(n, max(8, nameW-4))
 			indent := "    "
 			label := truncStr(indent+name, nameW)
 			costStr := formatCost(n.Cost, 10)
@@ -214,9 +210,9 @@ func (d Dashboard) renderOverviewLeft(w, h int) string {
 			row = fmt.Sprintf("%s%s %s %s", cursor, padCol(label, nameW), costStr, status)
 		} else {
 			count := d.countDescendants(node)
-			ind := "[+] "
+			ind := "▸ "
 			if node.Expanded || d.searchQuery != "" {
-				ind = "[-] "
+				ind = "▾ "
 			}
 			prefix := ind
 			if node.Level == 1 {
@@ -231,7 +227,7 @@ func (d Dashboard) renderOverviewLeft(w, h int) string {
 		}
 
 		if isCursor {
-			row = StyleCursorRow.Width(max(1, w-1)).Render(row)
+			row = highlightRow(row, max(1, w-1))
 		}
 		lines = append(lines, row)
 	}
@@ -291,12 +287,9 @@ func (d Dashboard) renderOverviewRight(w, h int, providers map[string]int, provi
 	} else {
 		for i := 0; i < len(waste) && i < 4; i++ {
 			n := waste[i]
-			name := n.Name
-			if name == "" {
-				name = n.shortID()
-			}
+			name := friendlyResourceName(n, max(12, w-16))
 			lines = append(lines, fmt.Sprintf("  %s %s",
-				padCol(truncStr(name, max(12, w-16)), max(12, w-16)),
+				padCol(name, max(12, w-16)),
 				StyleTerracotta.Render(fmt.Sprintf("$%.0f/mo", n.Cost))))
 		}
 	}

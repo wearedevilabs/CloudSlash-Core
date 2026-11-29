@@ -98,10 +98,7 @@ func (d Dashboard) renderMode4(h int) string {
 			tierStyle = StyleOchre
 		}
 
-		name := cn.node.Name
-		if name == "" {
-			name = cn.node.shortID()
-		}
+		name := friendlyResourceName(cn.node, 28)
 
 		gridBar := RenderProgressBar(cn.gridFactor/500.0, 6, tierStyle)
 		gridStr := fmt.Sprintf("%.0f gCO2 %s", cn.gridFactor, gridBar)
@@ -114,13 +111,13 @@ func (d Dashboard) renderMode4(h int) string {
 		line := fmt.Sprintf("%s%s %s %s %s %s %s",
 			prefix,
 			padCol(tierStyle.Render("["+cn.rating+"]"), 8),
-			padCol(truncStr(name, 28), 30),
+			padCol(name, 30),
 			padCol(truncStr(cn.node.Region, 12), 14),
 			padCol(gridStr, 22),
 			padCol(fmt.Sprintf("%.1f kWh", cn.monthlyKWh), 16),
 			fmt.Sprintf("%.1f kgCO2e/yr", cn.annualKg))
 		if i == d.cursor {
-			line = StyleCursorRow.Width(max(1, d.w-2)).Render(line)
+			line = highlightRow(line, max(1, d.w-2))
 		}
 		lines = append(lines, line)
 	}

@@ -116,10 +116,7 @@ func (d Dashboard) renderMode3(h int) string {
 		}
 
 		reason := wasteReasonFor(w)
-		name := w.Name
-		if name == "" {
-			name = w.shortID()
-		}
+		name := friendlyResourceName(w, 28)
 
 		prefix := "  "
 		if i == cur {
@@ -129,7 +126,7 @@ func (d Dashboard) renderMode3(h int) string {
 		line := fmt.Sprintf("%s%s %s %s %s %s %s",
 			prefix,
 			padCol(actionTag, 10),
-			padCol(truncStr(name, 28), 30),
+			padCol(name, 30),
 			padCol(truncStr(w.Region, 10), 12),
 			padCol(truncStr(w.Rtype, 12), 14),
 			padCol(fmt.Sprintf("$%.2f", w.Cost), 12),
@@ -142,14 +139,11 @@ func (d Dashboard) renderMode3(h int) string {
 
 	// Selected finding summary strip for quick triage
 	sel := wasteItems[cur]
-	selName := sel.Name
-	if selName == "" {
-		selName = sel.ID
-	}
+	selName := friendlyResourceName(sel, 36)
 	lines = append(lines, "", StyleCaption.Render(rule(d.w-2)))
 	lines = append(lines, fmt.Sprintf("  %s %s  ·  %s %s  ·  %s %s",
 		StyleCaption.Render("Selected:"),
-		StyleBoldWhite.Render(truncStr(selName, 36)),
+		StyleBoldWhite.Render(selName),
 		StyleCaption.Render("Savings:"),
 		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo ($%.0f/yr)", sel.Cost, sel.Cost*12)),
 		StyleCaption.Render("Provider:"),
