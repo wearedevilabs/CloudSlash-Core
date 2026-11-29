@@ -5,29 +5,29 @@ package tui
 
 import "github.com/charmbracelet/lipgloss"
 
-// CloudSlash Horizon Design System
-// Minimal industrial layout with intentional, high-contrast semantic color accents.
+// CloudSlash TUI Design System
+// Warm obsidian surfaces, parchment typography, eucalyptus primary, terracotta waste accents.
 var (
-	// Base Surface Palette (Deep Slate / Obsidian)
-	ColorBaseBg   = lipgloss.Color("#101218") // Deep obsidian canvas
-	ColorSurface  = lipgloss.Color("#161922") // Subtle elevated card/bar surface
-	ColorDivider  = lipgloss.Color("#272C3A") // Quiet slate hairline divider
-	ColorBorder   = lipgloss.Color("#4F46E5") // Indigo accent border for modals/focus
-	ColorCursor   = lipgloss.Color("#1F2436") // Soft indigo-tinted cursor row
+	// Base Surface Palette (Warm Obsidian & Slate)
+	ColorBaseBg  = lipgloss.Color("#0D100F") // Deep warm charcoal canvas
+	ColorSurface = lipgloss.Color("#151A18") // Elevated card / bar surface
+	ColorDivider = lipgloss.Color("#26302C") // Quiet eucalyptus-tinted hairline
+	ColorBorder  = lipgloss.Color("#3A7D6F") // Eucalyptus accent border for modals/focus
+	ColorCursor  = lipgloss.Color("#1B2A25") // Soft eucalyptus-tinted cursor row
 
 	// Typography Palette
-	ColorTextPrimary   = lipgloss.Color("#F3F4F6") // Crisp off-white
-	ColorTextSecondary = lipgloss.Color("#9CA3AF") // Cool muted gray
-	ColorTextCaption   = lipgloss.Color("#6B7280") // Quiet caption slate
+	ColorTextPrimary   = lipgloss.Color("#EFECE6") // Warm parchment off-white
+	ColorTextSecondary = lipgloss.Color("#9BA6A1") // Muted sage-gray
+	ColorTextCaption   = lipgloss.Color("#63706A") // Quiet caption slate
 
-	// Semantic Accent Palette (Minimal yet expressive)
-	ColorIndigo     = lipgloss.Color("#818CF8") // Brand primary & active focus
-	ColorIndigoBg   = lipgloss.Color("#4338CA") // Active tab pill background
-	ColorSage       = lipgloss.Color("#34D399") // Mint emerald — optimal, verified, greenops
-	ColorOchre      = lipgloss.Color("#FBBF24") // Warm amber — review, warning, demo
-	ColorTerracotta = lipgloss.Color("#FB7185") // Coral rose — waste, deletions, violations
-	ColorSlateBlue  = lipgloss.Color("#38BDF8") // Crisp sky cyan — resources, topology, links
-	ColorViolet     = lipgloss.Color("#A78BFA") // Soft lavender — plans, plugins, audit ledger
+	// Semantic Accent Palette (Restrained & high-contrast)
+	ColorIndigo     = lipgloss.Color("#4BA692") // Brand primary eucalyptus & active focus
+	ColorIndigoBg   = lipgloss.Color("#2C6E5F") // Active tab pill background
+	ColorSage       = lipgloss.Color("#52C49B") // Emerald — optimal, verified, greenops
+	ColorOchre      = lipgloss.Color("#E9B44C") // Warm amber — review, warning, demo
+	ColorTerracotta = lipgloss.Color("#E06C53") // Terracotta — waste, deletions, violations
+	ColorSlateBlue  = lipgloss.Color("#64B5C9") // Muted teal-cyan — resources, topology, links
+	ColorViolet     = lipgloss.Color("#B8B2A6") // Warm stone — plans, plugins, audit ledger
 
 	// Text Styles
 	StyleTitle       = lipgloss.NewStyle().Foreground(ColorTextPrimary).Bold(true)
@@ -40,7 +40,7 @@ var (
 	StyleSlateBlue   = lipgloss.NewStyle().Foreground(ColorSlateBlue)
 	StyleViolet      = lipgloss.NewStyle().Foreground(ColorViolet)
 	StyleBoldWhite   = lipgloss.NewStyle().Foreground(ColorTextPrimary).Bold(true)
-	StyleTableHeader = lipgloss.NewStyle().Foreground(ColorIndigo).Bold(true)
+	StyleTableHeader = lipgloss.NewStyle().Foreground(ColorTextSecondary).Bold(true)
 
 	// Clean Typographic Badges
 	StyleBadgeWaste = lipgloss.NewStyle().
@@ -64,8 +64,9 @@ var (
 			Bold(true)
 
 	StyleKeyBadge = lipgloss.NewStyle().
-			Foreground(ColorSlateBlue).
+			Foreground(ColorIndigo).
 			Background(ColorSurface).
+			Bold(true).
 			Padding(0, 1)
 
 	StyleDemoBadge = lipgloss.NewStyle().
@@ -105,5 +106,6 @@ var (
 
 	StyleCursorRow = lipgloss.NewStyle().
 			Background(ColorCursor).
-			Foreground(ColorTextPrimary)
+			Foreground(ColorTextPrimary).
+			Bold(true)
 )

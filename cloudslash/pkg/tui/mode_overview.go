@@ -64,10 +64,11 @@ func (d Dashboard) renderMode1(h int) string {
 		return d.renderZeroState(h)
 	}
 
-	// 1. KPI Vitals Row — real metrics only (no fabricated sparklines)
-	kpiWidth := (d.w - 8) / 5
-	if kpiWidth < 14 {
-		kpiWidth = 14
+	// 1. KPI Vitals Row — exact border-aware width so 5 cards never wrap or clip
+	// Each card adds 2 cols for left/right border (5*2=10), 4 spaces between cards, 2 cols outer margin.
+	kpiWidth := (d.w - 16) / 5
+	if kpiWidth < 13 {
+		kpiWidth = 13
 	}
 
 	cardStyle := lipgloss.NewStyle().
@@ -76,6 +77,11 @@ func (d Dashboard) renderMode1(h int) string {
 		Background(ColorSurface).
 		Padding(0, 1).
 		Width(kpiWidth)
+
+	wasteCardStyle := cardStyle
+	if wasteCost > 0 {
+		wasteCardStyle = cardStyle.BorderForeground(ColorTerracotta)
+	}
 
 	pctWaste := 0.0
 	if totalCost > 0 {
@@ -87,31 +93,31 @@ func (d Dashboard) renderMode1(h int) string {
 	}
 
 	cardRes := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleSlateBlue.Bold(true).Render("RESOURCES"),
+		StyleCaption.Render("RESOURCES"),
 		StyleBoldWhite.Render(fmt.Sprintf("%d", len(nodes))),
 		StyleCaption.Render("visible")))
 
 	cardSpend := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleViolet.Bold(true).Render("MONTHLY SPEND"),
+		StyleCaption.Render("MONTHLY SPEND"),
 		StyleBoldWhite.Render(fmt.Sprintf("$%.0f", totalCost)),
 		StyleCaption.Render("/mo")))
 
-	cardWaste := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleTerracotta.Render("WASTE IDENTIFIED"),
+	cardWaste := wasteCardStyle.Render(fmt.Sprintf("%s\n%s %s",
+		StyleCaption.Render("WASTE IDENTIFIED"),
 		StyleTerracotta.Render(fmt.Sprintf("$%.0f", wasteCost)),
 		StyleOchre.Render(fmt.Sprintf("(%.0f%%)", pctWaste))))
 
 	cardCarbon := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleSage.Bold(true).Render("CARBON (SCI)"),
+		StyleCaption.Render("CARBON (SCI)"),
 		StyleSage.Render(fmt.Sprintf("%.0f kg", totalCarbonKg)),
 		StyleCaption.Render("/yr")))
 
 	cardProv := cardStyle.Render(fmt.Sprintf("%s\n%s %s",
-		StyleOchre.Bold(true).Render("FINDINGS"),
+		StyleCaption.Render("FINDINGS"),
 		StyleBoldWhite.Render(fmt.Sprintf("%d", wasteCount)),
 		StyleCaption.Render(fmt.Sprintf("· %d src", len(providers)))))
 
-	kpiRow := lipgloss.JoinHorizontal(lipgloss.Top, cardRes, " ", cardSpend, " ", cardWaste, " ", cardCarbon, " ", cardProv)
+	kpiRow := " " + lipgloss.JoinHorizontal(lipgloss.Top, cardRes, " ", cardSpend, " ", cardWaste, " ", cardCarbon, " ", cardProv)
 	lines = append(lines, kpiRow, "")
 
 	// 2. Main split: Left 58% Interactive Resource Tree | Right 42% Snapshot Intelligence

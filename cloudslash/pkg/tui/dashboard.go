@@ -2490,7 +2490,7 @@ func (d Dashboard) renderChrome() string {
 		return fitLine(brand, d.w) + "\n" + sep
 	}
 
-	brand := StyleIndigo.Render("◆ CLOUDSLASH") + " " +
+	brand := "  " + StyleIndigo.Render("◆ CLOUDSLASH") + " " +
 		StyleBoldWhite.Render("HORIZON") + " " +
 		StyleCaption.Render("· devilabs") + modeTag
 
@@ -2504,7 +2504,7 @@ func (d Dashboard) renderChrome() string {
 		statusDot = StyleOchre.Render(d.spinner.View() + " scanning")
 	}
 	timeStr := StyleCaption.Render(time.Now().Format("15:04:05"))
-	rightHeader := statusDot + "  " + timeStr
+	rightHeader := statusDot + "  " + timeStr + "  "
 
 	padW := max(2, d.w-lipgloss.Width(brand)-lipgloss.Width(rightHeader))
 	topLine := brand + strings.Repeat(" ", padW) + rightHeader
@@ -2519,7 +2519,7 @@ func (d Dashboard) renderChrome() string {
 	}
 
 	tabLine := strings.Join(tabs, " ")
-	sep := StyleCaption.Render(strings.Repeat("─", max(0, d.w)))
+	sep := lipgloss.NewStyle().Foreground(ColorDivider).Render(strings.Repeat("─", max(0, d.w)))
 
 	return fitLine(topLine, d.w) + "\n" + fitLine("  "+tabLine, d.w) + "\n" + sep
 }
