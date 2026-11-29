@@ -2582,29 +2582,79 @@ func (d Dashboard) renderStatus() string {
 	if d.statusMsg != "" {
 		return StyleStatusBar.Width(d.w).Render(fitLine("  "+StyleSage.Render("● ")+StyleBoldWhite.Render(d.statusMsg), d.w))
 	}
-	hints := "1-7/Tab tabs · j/k nav · / filter · s sort · ? help"
+	pairs := [][2]string{
+		{"1-7/Tab", "tabs"},
+		{"j/k", "nav"},
+		{"/", "filter"},
+		{"s", "sort"},
+		{"?", "help"},
+	}
 	switch d.mode {
 	case ModeResources:
 		focus := "list"
 		if d.inspectorFocus {
 			focus = "inspector"
 		}
-		hints = fmt.Sprintf("focus:%s · Tab switch · j/k nav · a action · p plan · / filter · ? help", focus)
+		pairs = [][2]string{
+			{"Tab", "focus:" + focus},
+			{"j/k", "nav"},
+			{"a", "action"},
+			{"p", "plan"},
+			{"/", "filter"},
+			{"?", "help"},
+		}
 	case ModeWaste:
-		hints = "j/k nav · Enter inspect · a action · p build plan · x CSV · ? help"
+		pairs = [][2]string{
+			{"j/k", "nav"},
+			{"Enter", "inspect"},
+			{"/", "filter"},
+			{"a", "action"},
+			{"p", "plan"},
+			{"x", "CSV"},
+			{"?", "help"},
+		}
 	case ModeCarbon:
-		hints = "j/k nav · Enter inspect · x CSV · ? help"
+		pairs = [][2]string{
+			{"j/k", "nav"},
+			{"Enter", "inspect"},
+			{"x", "CSV"},
+			{"?", "help"},
+		}
 	case ModeTopology:
-		hints = "j/k nav · Enter detail · e transfer calc · ? help"
+		pairs = [][2]string{
+			{"j/k", "nav"},
+			{"Enter", "detail"},
+			{"e", "transfer"},
+			{"?", "help"},
+		}
 	case ModeLedger:
-		hints = "j/k nav · Enter draft · p plan · w save · S sync · f Horizon plans · R review · ? help"
+		pairs = [][2]string{
+			{"j/k", "nav"},
+			{"Enter", "draft"},
+			{"p", "plan"},
+			{"w", "save"},
+			{"S", "sync"},
+			{"f", "plans"},
+			{"?", "help"},
+		}
 	case ModePlugins:
-		hints = "j/k nav · i install · o outdated · u/U update · x uninstall · r reload"
+		pairs = [][2]string{
+			{"j/k", "nav"},
+			{"i", "install"},
+			{"o", "outdated"},
+			{"u/U", "update"},
+			{"x", "remove"},
+			{"r", "reload"},
+		}
 	}
-	left := fmt.Sprintf("  %s  %s",
-		StyleSlateBlue.Bold(true).Render(fmt.Sprintf("%d resources", d.total)),
-		StyleSubtitle.Render("· "+hints))
-	right := StyleCaption.Render("q quit  ")
+	countBadge := lipgloss.NewStyle().
+		Foreground(ColorTextPrimary).
+		Background(ColorIndigoBg).
+		Bold(true).
+		Padding(0, 1).
+		Render(fmt.Sprintf("%d resources", d.total))
+	left := " " + countBadge + "  " + formatKeyHints(pairs)
+	right := formatKeyHints([][2]string{{"q", "quit"}}) + "  "
 	padW := d.w - lipgloss.Width(left) - lipgloss.Width(right)
 	if padW < 1 {
 		padW = 1

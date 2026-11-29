@@ -95,7 +95,7 @@ func (d Dashboard) renderTreeView(w, h int) string {
 
 			line := cursor + idCol + " " + costCol + " " + verdict
 			if isCursor {
-				line = StyleCursorRow.Width(w).Render(line)
+				line = highlightRow(line, w)
 			}
 			lines = append(lines, line)
 		} else {
@@ -103,21 +103,21 @@ func (d Dashboard) renderTreeView(w, h int) string {
 			var treeInd string
 			if node.Level == 0 {
 				if node.Expanded || d.searchQuery != "" {
-					treeInd = StyleOchre.Render("[-] ")
+					treeInd = StyleOchre.Render("▾ ")
 				} else {
-					treeInd = StyleOchre.Render("[+] ")
+					treeInd = StyleOchre.Render("▸ ")
 				}
 			} else {
 				if node.Expanded || d.searchQuery != "" {
-					treeInd = StyleSage.Render("  [-] ")
+					treeInd = StyleSage.Render("  ▾ ")
 				} else {
-					treeInd = StyleSage.Render("  [+] ")
+					treeInd = StyleSage.Render("  ▸ ")
 				}
 			}
 			labelCol := truncStr(fmt.Sprintf("%s (%d)", node.Label, count), max(10, w-10))
 			line := cursor + treeInd + labelCol
 			if isCursor {
-				line = StyleCursorRow.Width(w).Render(line)
+				line = highlightRow(line, w)
 			}
 			lines = append(lines, line)
 		}

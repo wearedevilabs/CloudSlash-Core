@@ -85,7 +85,7 @@ func (d Dashboard) renderMode7(h int) string {
 				padCol(truncStr(p.Source, 24), 26),
 				status)
 			if i == d.pluginCursor {
-				row = StyleCursorRow.Width(max(1, d.w-2)).Render(row)
+				row = highlightRow(row, max(1, d.w-2))
 			}
 			lines = append(lines, row)
 		}

@@ -56,9 +56,31 @@ func (d Dashboard) renderMode3(h int) string {
 		StyleCaption.Render("Other findings:"), StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", other)))
 	lines = append(lines, categories, "")
 
+	if d.searchActive {
+		lines = append(lines, "  "+d.searchInput.View())
+	} else if d.searchQuery != "" {
+		lines = append(lines, StyleCaption.Render(fmt.Sprintf("  Filter: %q (Esc clears)", d.searchQuery)))
+	}
+
+	if d.searchQuery != "" {
+		q := strings.ToLower(strings.TrimSpace(d.searchQuery))
+		filtered := make([]*NodeRow, 0, len(wasteItems))
+		for _, w := range wasteItems {
+			hay := strings.ToLower(w.Name + " " + w.ID + " " + w.Region + " " + w.Rtype + " " + w.Prov + " " + wasteReasonFor(w))
+			if strings.Contains(hay, q) {
+				filtered = append(filtered, w)
+			}
+		}
+		wasteItems = filtered
+	}
+
 	if len(wasteItems) == 0 {
-		lines = append(lines, StyleSage.Render("  Zero idle, abandoned, or unattached resource waste detected."))
-		lines = append(lines, StyleCaption.Render("  All active infrastructure matches configured utilization and lifecycle profiles."))
+		if d.searchQuery != "" {
+			lines = append(lines, StyleSubtitle.Render("  No waste items match your filter. Press [Esc] to clear."))
+		} else {
+			lines = append(lines, StyleSage.Render("  Zero idle, abandoned, or unattached resource waste detected."))
+			lines = append(lines, StyleCaption.Render("  All active infrastructure matches configured utilization and lifecycle profiles."))
+		}
 		return fitFrame(strings.Join(lines, "\n"), d.w, h)
 	}
 
@@ -71,8 +93,16 @@ func (d Dashboard) renderMode3(h int) string {
 		"REASON"))
 	lines = append(lines, header, StyleCaption.Render(rule(d.w-2)))
 
-	listH := max(1, h-len(lines)-1)
-	start, end := scrollWindow(d.cursor, len(wasteItems), listH)
+	// Reserve 3 lines at the bottom for the selected item's detail/action footer.
+	listH := max(1, h-len(lines)-4)
+	cur := d.cursor
+	if cur >= len(wasteItems) {
+		cur = len(wasteItems) - 1
+	}
+	if cur < 0 {
+		cur = 0
+	}
+	start, end := scrollWindow(cur, len(wasteItems), listH)
 
 	for i := start; i < end; i++ {
 		w := wasteItems[i]
@@ -92,7 +122,7 @@ func (d Dashboard) renderMode3(h int) string {
 		}
 
 		prefix := "  "
-		if i == d.cursor {
+		if i == cur {
 			prefix = StyleSage.Render("> ")
 		}
 
@@ -104,11 +134,26 @@ func (d Dashboard) renderMode3(h int) string {
 			padCol(truncStr(w.Rtype, 12), 14),
 			padCol(fmt.Sprintf("$%.2f", w.Cost), 12),
 			reason)
-		if i == d.cursor {
-			line = StyleCursorRow.Width(max(1, d.w-2)).Render(line)
+		if i == cur {
+			line = highlightRow(line, max(1, d.w-2))
 		}
 		lines = append(lines, line)
 	}
+
+	// Selected finding summary strip for quick triage
+	sel := wasteItems[cur]
+	selName := sel.Name
+	if selName == "" {
+		selName = sel.ID
+	}
+	lines = append(lines, "", StyleCaption.Render(rule(d.w-2)))
+	lines = append(lines, fmt.Sprintf("  %s %s  ·  %s %s  ·  %s %s",
+		StyleCaption.Render("Selected:"),
+		StyleBoldWhite.Render(truncStr(selName, 36)),
+		StyleCaption.Render("Savings:"),
+		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo ($%.0f/yr)", sel.Cost, sel.Cost*12)),
+		StyleCaption.Render("Provider:"),
+		StyleSlateBlue.Render(strings.ToUpper(sel.Prov))))
 
 	return fitFrame(strings.Join(lines, "\n"), d.w, h)
 }

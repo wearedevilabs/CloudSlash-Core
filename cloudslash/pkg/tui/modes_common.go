@@ -11,6 +11,7 @@ import (
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/carbon"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ── Time formatting utilities ───────────────────────────────────────────────────
@@ -256,6 +257,30 @@ func rule(w int) string {
 		return ""
 	}
 	return strings.Repeat("─", w)
+}
+
+// highlightRow renders an unbroken full-width cursor row with a left eucalyptus bar,
+// stripping inner ANSI resets that would otherwise break the row background color.
+func highlightRow(s string, w int) string {
+	plain := ansi.Strip(s)
+	plain = strings.TrimPrefix(plain, "> ")
+	plain = strings.TrimPrefix(plain, "  ")
+	bar := lipgloss.NewStyle().Foreground(ColorIndigo).Background(ColorCursor).Bold(true).Render("▌ ")
+	bodyW := max(1, w-2)
+	body := StyleCursorRow.Width(bodyW).Render(truncStr(plain, bodyW))
+	return bar + body
+}
+
+// formatKeyHints renders compact, scannable keycap-style status hints.
+func formatKeyHints(pairs [][2]string) string {
+	keyStyle := lipgloss.NewStyle().Foreground(ColorIndigo).Background(ColorSurface).Bold(true)
+	lblStyle := lipgloss.NewStyle().Foreground(ColorTextSecondary).Background(ColorSurface)
+	sepStyle := lipgloss.NewStyle().Foreground(ColorDivider).Background(ColorSurface)
+	parts := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		parts = append(parts, keyStyle.Render(p[0])+" "+lblStyle.Render(p[1]))
+	}
+	return strings.Join(parts, sepStyle.Render("  ·  "))
 }
 
 // ── Visual Data Density & Telemetry Primitives ──────────────────────────────────
