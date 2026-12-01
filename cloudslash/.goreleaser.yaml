@@ -1,5 +1,12 @@
-# .goreleaser.yaml
+# GoReleaser v2 configuration for CloudSlash Horizon
+version: 2
+
 project_name: cloudslash
+
+release:
+  name_template: "CloudSlash Horizon"
+  replace_existing_draft: true
+  replace_existing_artifacts: true
 
 builds:
   - main: ./cmd/cloudslash-cli/main.go
@@ -11,13 +18,14 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
-      # Inject version at build time.
-      # We use the v2 path as per the recent module update.
-      - -s -w -X github.com/DrSkyle/cloudslash/v2/pkg/version.Current={{.Version}}
+      - -s -w -X github.com/DrSkyle/cloudslash/v2/pkg/version.Current=v{{.Version}}
 
 archives:
-  - format: tar.gz
+  - formats:
+      - tar.gz
     name_template: >-
       {{ .ProjectName }}_
       {{- title .Os }}_
@@ -29,26 +37,20 @@ checksum:
   name_template: "checksums.txt"
 
 snapshot:
-  name_template: "{{ .Tag }}-next"
+  version_template: "{{ incpatch .Version }}-next"
 
 brews:
   - name: cloudslash
-
-    # Push the formula to the 'homebrew-tap' repo.
-    tap:
+    repository:
       owner: DrSkyle
       name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-
-    folder: Formula
-
+      token: "{{ .Env.GH_PAT }}"
+    directory: Formula
     homepage: "https://cloudslash.dev"
-    description: "Universal visibility, governance, and waste remediation engine"
-
+    description: "CloudSlash Horizon — local-first infrastructure graph, cloud waste & S.A.U. remediation engine"
+    license: "AGPL-3.0-or-later"
     extra_install: |
       bin.install_symlink "cloudslash" => "cs"
-
-    # GoReleaser handles the SHA256 checksum verification automatically.
     test: |
-      system "#{bin}/cloudslash --version"
-      system "#{bin}/cs --version"
+      system "#{bin}/cloudslash", "--version"
+      system "#{bin}/cs", "--version"
