@@ -1,94 +1,120 @@
 <div align="center">
 
-<img src="assets/cloudslash-mark-on-dark.png" alt="CloudSlash" width="76" height="76" />
+<img src="assets/cloudslash-mark-on-dark.png" alt="CloudSlash Horizon" width="76" height="76" />
 
-# CloudSlash Core
+# CloudSlash Horizon
 
-**Local-first, provider-agnostic infrastructure graph, policy, and remediation engine.**
+**Find zombie cloud & Kubernetes spend from your terminal in 30 seconds — local-first, read-only, zero SaaS IAM keys required.**
 
+[![Release](https://img.shields.io/github/v/release/wearedevilabs/CloudSlash-Core?style=flat-square&color=6E9BFF)](https://github.com/wearedevilabs/CloudSlash-Core/releases/latest)
 [![Core License: AGPLv3](https://img.shields.io/badge/core-AGPLv3-blue?style=flat-square)](cloudslash/LICENSE)
 [![SDK License: Apache 2.0](https://img.shields.io/badge/sdk%20%26%20plugins-Apache%202.0-green?style=flat-square)](cloudslash/sdk/LICENSE)
+
+[Website](https://cloudslash.dev) · [Docs](https://docs.cloudslash.dev) · [Plugin Registry](https://registry.cloudslash.dev) · [Web App](https://app.cloudslash.dev)
 
 </div>
 
 ---
 
-CloudSlash builds a local dependency graph of your infrastructure, evaluates cost and governance policies against it, and compiles deterministic, cryptographically signed remediation plans with rollback support.
+CloudSlash Horizon builds a local BadgerDB dependency graph of your infrastructure, detects waste and ISO/IEC 21031 carbon hotspots, and compiles deterministic, cryptographically verified remediation plans through its **Safe Autonomous Unwind (S.A.U.)** engine.
 
-The core engine has **zero cloud-vendor SDK dependencies**. Every target system — clouds, Kubernetes clusters, databases, Linux hosts, CI pipelines, or internal APIs — is connected through out-of-process gRPC plugins built on the Apache-2.0 [Plugin SDK](cloudslash/sdk). Everything runs locally by default with no external network calls unless you choose to sync to a team workspace.
+The core binary has **zero cloud-vendor SDK dependencies**. Every target system — AWS, GCP, Azure, Kubernetes, Postgres, Linux hosts, or internal APIs — connects through isolated gRPC or script plugins built on the Apache-2.0 [Plugin SDK](cloudslash/sdk). Everything runs locally on your machine with no external network calls unless you opt in to [Horizon sync](https://app.cloudslash.dev).
 
-## Quickstart
+## Install
 
-### Build from source
+### Homebrew (macOS & Linux — Recommended)
 
-Requires Go 1.25+.
+```bash
+brew install drskyle/tap/cloudslash
+```
+
+### Universal Installer (macOS & Linux)
+
+```bash
+curl -fsSL https://cloudslash.dev/install.sh | bash
+```
+
+### Build from source (Go 1.25+)
 
 ```bash
 git clone https://github.com/wearedevilabs/CloudSlash-Core.git
 cd CloudSlash-Core/cloudslash
 make build-core
+# produces bin/cloudslash and bin/cs
 ```
 
-This produces `bin/cloudslash` and the shorthand symlink `bin/cs`.
-
-### Scan and explore locally
+### Upgrading
 
 ```bash
-# Initialize ~/.cloudslash config and local store
-./bin/cs init
-
-# Verify local environment and installed plugins
-./bin/cs doctor
-
-# Run a read-only scan across installed plugins
-./bin/cs scan
-
-# Launch the interactive 7-tab terminal UI (use --demo to explore sample data first)
-./bin/cs tui --demo
+cs upgrade
+# or with Homebrew:
+brew upgrade cloudslash
 ```
 
-## Build a Plugin in Minutes
+## 30-Second Quickstart
 
-Core only speaks generic resources (`crn:devi:...`), properties, and graph edges. You can connect any platform in Go or in any scripting language:
-
-### Go plugin (gRPC Provider + Remediator)
+Try the 7-mode terminal cockpit immediately with synthetic data — no cloud credentials required:
 
 ```bash
-# Scaffold a complete plugin project pinned to cloudslash-plugin-sdk v1.0.0
+cs tui --demo
+```
+
+Scan real infrastructure locally:
+
+```bash
+# 1. Initialize ~/.cloudslash config and local store
+cs init
+
+# 2. Install a provider plugin from the live registry (e.g. aws, gcp)
+cs plugin install gcp
+
+# 3. Verify local environment and plugins
+cs doctor
+
+# 4. Run a read-only scan
+cs scan
+
+# 5. Open the interactive terminal cockpit
+cs tui
+```
+
+## Build & Publish a Plugin
+
+Core speaks only generic CRNs (`crn:devi:...`), properties, and graph edges. Scaffold, test, and publish your own plugin in Go (or Python/Bash/Node via `cloudslash-plugin-script`):
+
+```bash
+# Scaffold a plugin pinned to cloudslash-plugin-sdk v1.0.0
 cs plugin create my-platform
 cd cloudslash-plugin-my-platform
 
-# Build and install into ~/.cloudslash/plugins/ for local development
+# Sync dependencies, build, and install into ~/.cloudslash/plugins/
 cs plugin dev
 
-# Scan with your plugin
+# Test live against Core
 cs scan --allow-unsigned
+
+# Publish to the CloudSlash Registry (https://registry.cloudslash.dev/publish)
+cs plugin publish --version=v0.1.0
 ```
-
-### Reference & community plugins
-
-See [`plugins/`](plugins/README.md) (and the standalone [`cloudslash-plugins`](https://github.com/wearedevilabs/cloudslash-plugins) repository):
-
-- **`cloudslash-plugin-aws`** — Full reference plugin (discovery, IAM least-privilege manifest, and real remediation).
-- **`cloudslash-plugin-azure`**, **`cloudslash-plugin-gcp`**, **`cloudslash-plugin-k8s`**, **`cloudslash-plugin-Linode`** — Read-only discovery starters; contributions for remediation and deeper coverage are welcome.
-- **`cloudslash-plugin-script`** — Script runtime for writing discovery plugins in Python, Bash, or Node.js without compiling Go.
 
 ## Repository Layout
 
 | Path | Description | License |
 | :--- | :--- | :--- |
-| [`cloudslash/`](cloudslash/README.md) | Core engine, CLI (`cs`), 7-tab Bubble Tea TUI, BadgerDB graph store, CEL policy mesh, S.A.U. plan executor | AGPL-3.0 |
+| [`cloudslash/`](cloudslash/README.md) | Core engine, CLI (`cs`), Charm v2 7-mode cockpit TUI, BadgerDB graph, CEL policy mesh, S.A.U. executor | AGPL-3.0 |
 | [`cloudslash/sdk/`](cloudslash/sdk) | Standalone gRPC protobuf contract, CRN parser, and plugin interfaces (`github.com/DrSkyle/cloudslash-plugin-sdk`) | Apache-2.0 |
-| [`plugins/`](plugins/README.md) | Reference AWS plugin, read-only starter plugins, and script plugin runtime | Apache-2.0 |
+| [`plugins/`](plugins/README.md) | Reference AWS plugin, starter plugins (`azure`, `gcp`, `k8s`, `Linode`, `postgres`), and script plugin runtime | Apache-2.0 |
 | [`cloudslash-registry/`](cloudslash-registry) | Starter CEL policy packs | Apache-2.0 |
 
-## Development
+## Development & Releasing
 
 ```bash
 cd cloudslash
 go test ./...
-go vet ./...
 make build-core
+
+# Ship a new release (GitHub Releases + Homebrew tap):
+make release VERSION=v2.3.1
 ```
 
-See [`cloudslash/CONTRIBUTING.md`](cloudslash/CONTRIBUTING.md), [`cloudslash/LICENSING.md`](cloudslash/LICENSING.md), and [`SECURITY.md`](SECURITY.md).
+See [`cloudslash/README.md`](cloudslash/README.md), [`cloudslash/CONTRIBUTING.md`](cloudslash/CONTRIBUTING.md), [`cloudslash/LICENSING.md`](cloudslash/LICENSING.md), and [`SECURITY.md`](SECURITY.md).
