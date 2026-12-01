@@ -20,7 +20,7 @@ if [[ -z "${VERSION}" || "${VERSION}" != v* ]]; then
   exit 1
 fi
 
-RELEASE_REPO="${CLOUDSLASH_RELEASE_REPO:-wearedevilabs/CloudSlash}"
+RELEASE_REPO="${CLOUDSLASH_RELEASE_REPO:-wearedevilabs/CloudSlash-Core}"
 TAP_REPO="${CLOUDSLASH_TAP_REPO:-DrSkyle/homebrew-tap}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"

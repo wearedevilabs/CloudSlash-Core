@@ -57,7 +57,7 @@ func releaseRepo() string {
 	if r := strings.TrimSpace(os.Getenv("CLOUDSLASH_RELEASE_REPO")); r != "" {
 		return r
 	}
-	return "wearedevilabs/CloudSlash"
+	return "wearedevilabs/CloudSlash-Core"
 }
 
 func platformArchiveName() string {
