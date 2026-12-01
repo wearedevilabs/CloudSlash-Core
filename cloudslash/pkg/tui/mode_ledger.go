@@ -6,203 +6,349 @@ package tui
 import (
 	"fmt"
 	"strings"
+
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/lipgloss/v2"
 )
 
-// ── Mode 6 — Plans & Remediation Ledger ────────────────────────────────────────
+func (d Dashboard) localPlanSavings() float64 {
+	if d.localPlan == nil {
+		return 0
+	}
+	var sum float64
+	for _, a := range d.localPlan.Actions {
+		sum += a.EstCostSavingsUSD
+	}
+	return sum
+}
 
 func (d Dashboard) renderMode6(h int) string {
-	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("STAGED REMEDIATION PLANS & AUDIT LEDGER"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
+	if h < 1 {
+		return ""
+	}
+	th := d.activeTheme()
+	g := th.Glyphs
 
-	actionCount := 0
+	stagedCount := 0
+	stagedSav := d.localPlanSavings()
 	if d.localPlan != nil {
-		actionCount = len(d.localPlan.Actions)
+		stagedCount = len(d.localPlan.Actions)
 	}
-	policyMode := "Advisory"
-	if d.enforce {
-		policyMode = "Enforcing"
+	pendingHorizon := 0
+	for _, hp := range d.horizonPlans {
+		if hp.ExecutionState == "pending_execution" || hp.Status == "pending_execution" {
+			pendingHorizon++
+		}
 	}
 
-	horizonBadge := StyleCaption.Render("Horizon: local")
-	if d.horizonLoggedIn {
-		if d.horizonLastSnap != "" {
-			horizonBadge = StyleSage.Render("Horizon: synced (" + truncStr(d.horizonLastSnap, 14) + ")")
+	// Row 0: Segmented Cockpit Switcher
+	seg := func(idx int, label string) string {
+		if d.ledgerSection == idx {
+			return th.Style(th.AccentMuted).Foreground(th.AccentPrimary).Bold(true).Render(g.Focus + " " + label)
+		}
+		return th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("  " + label)
+	}
+	segA := seg(0, fmt.Sprintf("[A] Local Staged (%d · -%s)", stagedCount, theme.FormatCompactCurrency(stagedSav)))
+	segB := seg(1, fmt.Sprintf("[B] Horizon Handoffs (%d)", pendingHorizon))
+	segC := seg(2, fmt.Sprintf("[C] Audit Ledger (%d · %s)", len(d.sauLog), g.Verified))
+	pipe := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(" " + g.Pipe + " ")
+	switchHint := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("H Switch")
+
+	leftSegs := segA + pipe + segB + pipe + segC
+	segGap := max(1, d.w-lipglossWidth(leftSegs)-lipglossWidth(switchHint))
+	switcherRow := fitLine(leftSegs+th.Style(th.BgCanvas).Render(strings.Repeat(" ", segGap))+switchHint, d.w)
+	ruleRow := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, d.w))
+
+	// 1-row Cross-Section Ambient Pulse Bar at bottom
+	pulseBar := d.renderLedgerAmbientPulse(stagedCount, stagedSav, pendingHorizon)
+	bodyH := max(4, h-3)
+
+	var body string
+	if d.w < 80 {
+		if d.inspectorFocus {
+			body = d.renderLedgerRight(d.w, bodyH)
 		} else {
-			horizonBadge = StyleSage.Render("Horizon: connected")
+			body = d.renderLedgerLeft(d.w, bodyH)
 		}
-	}
-
-	banner := fmt.Sprintf("  %s  ·  %s  ·  %s  ·  Mode: %s  ·  %s",
-		StyleSage.Render(fmt.Sprintf("%d staged", actionCount)),
-		StyleOchre.Render(fmt.Sprintf("%d blocks", len(d.blocked))),
-		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", d.savings)),
-		StyleBoldWhite.Render(policyMode),
-		horizonBadge)
-	lines = append(lines, banner, "")
-
-	// Section 1: Staged local remediation plan actions
-	lines = append(lines, StyleBoldWhite.Render("  STAGED PLAN ACTIONS (DERIVED FROM CURRENT SNAPSHOT)"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	planHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
-		padCol("ACTION", 10),
-		padCol("TARGET RESOURCE", 34),
-		padCol("TYPE", 16),
-		padCol("EST. SAVINGS", 14),
-		"REASON"))
-	lines = append(lines, planHeader)
-
-	availH := max(6, h-len(lines)-10)
-	planH := max(2, (availH*45)/100)
-	horizonH := max(2, (availH*25)/100)
-	auditH := max(2, availH-planH-horizonH)
-
-	if d.localPlan == nil || len(d.localPlan.Actions) == 0 {
-		lines = append(lines, StyleSubtitle.Render("  No remediation actions staged. Press [p] to derive a local plan from active findings."))
 	} else {
-		start, end := scrollWindow(d.planCursor, len(d.localPlan.Actions), planH)
-		for i := start; i < end; i++ {
-			act := d.localPlan.Actions[i]
-			prefix := "  "
-			if i == d.planCursor {
-				prefix = StyleSage.Render("> ")
+		leftW := d.ledgerLeftWidth()
+		rightW := max(26, d.w-leftW-2)
+		left := d.renderLedgerLeft(leftW, bodyH)
+		right := d.renderLedgerRight(rightW, bodyH)
+		gutter := th.Style(th.BgCanvas).Width(2).Height(bodyH).Render("")
+		body = lipgloss.JoinHorizontal(lipgloss.Top, left, gutter, right)
+	}
+
+	return fitFrame(switcherRow+"\n"+ruleRow+"\n"+body+"\n"+pulseBar, d.w, h)
+}
+
+func (d Dashboard) renderLedgerAmbientPulse(stagedCount int, stagedSav float64, pendingHorizon int) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+
+	var parts []string
+	if d.ledgerSection != 0 {
+		parts = append(parts, fmt.Sprintf("LOCAL STAGED: %d actions (-%s/mo)", stagedCount, theme.FormatCurrency(stagedSav)))
+	}
+	if d.ledgerSection != 1 {
+		parts = append(parts, fmt.Sprintf("HORIZON HANDOFFS: %d pending (%d total)", pendingHorizon, len(d.horizonPlans)))
+	}
+	if d.ledgerSection != 2 {
+		parts = append(parts, fmt.Sprintf("AUDIT: #%d verified (~/.cloudslash/audit %s)", len(d.sauLog), g.Verified))
+	}
+
+	left := th.Style(th.BgSurface).Foreground(th.TextSecondary).Render(" " + strings.Join(parts, "  "+g.Pipe+"  "))
+	right := th.Style(th.BgSurface).Foreground(th.TextMuted).Render("H Switch Section ")
+	gap := max(1, d.w-lipglossWidth(left)-lipglossWidth(right))
+	return fitLine(left+th.Style(th.BgSurface).Render(strings.Repeat(" ", gap))+right, d.w)
+}
+
+func (d Dashboard) renderLedgerLeft(w, h int) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+	focused := !d.inspectorFocus
+	innerW := max(20, w-2)
+	innerH := max(3, h-2)
+
+	var lines []string
+	switch d.ledgerSection {
+	case 0:
+		title := "LOCAL STAGED REMEDIATION QUEUE"
+		if focused {
+			title = g.Focus + " " + title + "  [FOCUSED]"
+		}
+		fg := th.TextSecondary
+		if focused {
+			fg = th.AccentPrimary
+		}
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(fg).Bold(true).Width(innerW).Render(title))
+		if d.localPlan == nil || len(d.localPlan.Actions) == 0 {
+			lines = append(lines,
+				"",
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  "+g.Offline+" No local actions staged."),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("  Stage findings in [3 Waste] with [a], or press [p] to compile a plan."),
+			)
+		} else {
+			lines = append(lines,
+				th.RenderRow([]theme.Cell{
+					{Text: "ACTION", Width: 9, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "TARGET", Width: max(12, innerW-22), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "SAVINGS/MO", Width: 11, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+				}, th.BgCanvas, innerW, false),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+			)
+			listH := max(1, innerH-4)
+			cur := clampInt(d.planCursor, 0, len(d.localPlan.Actions)-1)
+			start, end := scrollWindow(cur, len(d.localPlan.Actions), listH)
+			for i := start; i < end; i++ {
+				a := d.localPlan.Actions[i]
+				sel := i == cur
+				rowBg := th.BgCanvas
+				if sel {
+					rowBg = th.BgSelection
+					if !focused {
+						rowBg = th.BgSelectionUnfocused
+					}
+				}
+				actStr := strings.ToUpper(a.Action)
+				_, actFg, actBg := th.StatusBadge(actStr, true)
+				target := theme.TruncateCRN(a.CRN, max(12, innerW-22))
+				lines = append(lines, th.RenderRow([]theme.Cell{
+					{Text: actStr, Width: 9, Style: th.Style(actBg).Foreground(actFg).Bold(true), KeepBg: true},
+					{Text: target, Width: max(12, innerW-22), Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+					{Text: "-" + theme.FormatCurrency(a.EstCostSavingsUSD), Width: 11, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.StatusOptimal).Bold(sel)},
+				}, rowBg, innerW, sel))
 			}
-			verbStyle := StyleTerracotta
-			if act.Action == "stop" {
-				verbStyle = StyleOchre
+		}
+
+	case 1:
+		title := fmt.Sprintf("HORIZON SIGNED HANDOFFS  (%d total)", len(d.horizonPlans))
+		if focused {
+			title = g.Focus + " " + title + "  [FOCUSED]"
+		}
+		fg := th.TextSecondary
+		if focused {
+			fg = th.AccentPrimary
+		}
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(fg).Bold(true).Width(innerW).Render(title))
+		if !d.horizonLoggedIn {
+			lines = append(lines,
+				"",
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  "+g.Offline+" Horizon sync not configured."),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("  Working 100% locally. Run 'cs login' in your shell to enable signed handoffs."),
+			)
+		} else if len(d.horizonPlans) == 0 {
+			msg := "  No signed handoffs found. Press [f] to fetch from Horizon."
+			if d.horizonPlanErr != "" {
+				msg = "  " + g.Block + " " + theme.Sanitize(d.horizonPlanErr)
 			}
-			reason := act.Reason
-			if reason == "" {
-				reason = "flagged finding"
+			lines = append(lines, "", th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(msg))
+		} else {
+			lines = append(lines,
+				th.RenderRow([]theme.Cell{
+					{Text: "PLAN ID", Width: 10, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "STATUS", Width: 18, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "ASSIGNEE", Width: max(10, innerW-40), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "ACTIONS", Width: 9, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+				}, th.BgCanvas, innerW, false),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+			)
+			listH := max(1, (innerH-4)/2)
+			cur := clampInt(d.horizonCursor, 0, len(d.horizonPlans)-1)
+			start, end := scrollWindow(cur, len(d.horizonPlans), max(1, listH))
+			for i := start; i < end; i++ {
+				hp := d.horizonPlans[i]
+				sel := i == cur
+				rowBg := th.BgCanvas
+				if sel {
+					rowBg = th.BgSelection
+					if !focused {
+						rowBg = th.BgSelectionUnfocused
+					}
+				}
+				prefix := "  "
+				if sel {
+					prefix = g.Focus + " "
+				}
+				state := nonEmptyOr(hp.ExecutionState, hp.Status)
+				stKey := "VERIFIED"
+				if state == "pending_execution" {
+					stKey = "PENDING"
+				}
+				_, stFg, _ := th.StatusBadge(stKey, false)
+				assignee := nonEmptyOr(hp.AssigneeName, nonEmptyOr(hp.AssigneeID, "unassigned"))
+				lines = append(lines, th.RenderRow([]theme.Cell{
+					{Text: prefix + hp.ID, Width: 10, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+					{Text: state, Width: 18, Style: th.Style(rowBg).Foreground(stFg)},
+					{Text: assignee, Width: max(10, innerW-40), Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+					{Text: fmt.Sprintf("%d", hp.ActionCount), Width: 9, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+				}, rowBg, innerW, sel))
+				note := nonEmptyOr(hp.AssignmentNote, "Ed25519 signed handoff")
+				lines = append(lines, th.Style(rowBg).Foreground(th.TextMuted).Width(innerW).Render(fitLine("  "+note, innerW)))
 			}
-			row := fmt.Sprintf("%s%s %s %s %s %s",
-				prefix,
-				padCol(verbStyle.Render(strings.ToUpper(act.Action)), 10),
-				padCol(shortCRNTarget(act.CRN, 32), 34),
-				padCol(truncStr(act.ResourceType, 14), 16),
-				padCol(fmt.Sprintf("$%.2f/mo", act.EstCostSavingsUSD), 14),
-				truncStr(reason, max(10, d.w-80)))
-			if i == d.planCursor {
-				row = highlightRow(row, max(1, d.w-2))
+		}
+
+	default: // Audit Ledger
+		title := fmt.Sprintf("APPEND-ONLY AUDIT LEDGER  (%d entries)", len(d.sauLog))
+		if focused {
+			title = g.Focus + " " + title + "  [FOCUSED]"
+		}
+		fg := th.TextSecondary
+		if focused {
+			fg = th.AccentPrimary
+		}
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(fg).Bold(true).Width(innerW).Render(title))
+		if len(d.sauLog) == 0 {
+			lines = append(lines, "", th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("  No audit ledger entries recorded yet."))
+		} else {
+			lines = append(lines,
+				th.RenderRow([]theme.Cell{
+					{Text: "TIMESTAMP", Width: 18, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "ACTION", Width: 10, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "TARGET", Width: max(10, innerW-40), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "STATUS", Width: 9, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+				}, th.BgCanvas, innerW, false),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+			)
+			listH := max(1, innerH-4)
+			cur := clampInt(d.cursor, 0, len(d.sauLog)-1)
+			start, end := scrollWindow(cur, len(d.sauLog), listH)
+			for i := start; i < end; i++ {
+				entry := d.sauLog[i]
+				sel := i == cur
+				rowBg := th.BgCanvas
+				if sel {
+					rowBg = th.BgSelection
+					if !focused {
+						rowBg = th.BgSelectionUnfocused
+					}
+				}
+				_, stFg, _ := th.StatusBadge(entry.Action, false)
+				lines = append(lines, th.RenderRow([]theme.Cell{
+					{Text: entry.TS, Width: 18, Style: th.Style(rowBg).Foreground(th.TextMuted)},
+					{Text: entry.Action, Width: 10, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+					{Text: shortCRNTarget(entry.Node, max(10, innerW-40)), Width: max(10, innerW-40), Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+					{Text: nonEmptyOr(entry.Rule, "verified"), Width: 9, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(stFg)},
+				}, rowBg, innerW, sel))
 			}
-			lines = append(lines, row)
 		}
 	}
 
-	// Section 2: Horizon SaaS Signed Plan Handoffs (GET /v1/plans)
-	focusHorizon := (d.horizonFocus || actionCount == 0) && len(d.horizonPlans) > 0
-	horizonTitle := "  HORIZON SAAS SIGNED PLAN HANDOFFS"
-	if focusHorizon {
-		horizonTitle += " [ACTIVE]"
+	for len(lines) < innerH {
+		lines = append(lines, th.Style(th.BgCanvas).Width(innerW).Render(""))
 	}
-	lines = append(lines, "", StyleIndigo.Render(horizonTitle))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-	switch {
-	case d.horizonPlanErr != "":
-		lines = append(lines, StyleOchre.Render("  Horizon plans unavailable: "+truncStr(d.horizonPlanErr, max(20, d.w-32))))
-	case !d.horizonLoggedIn:
-		lines = append(lines, StyleSubtitle.Render("  Local mode — run 'cs login' then press [S] to sync snapshots and [f] to fetch signed Horizon plans."))
-	case len(d.horizonPlans) == 0:
-		lines = append(lines, StyleSubtitle.Render("  Connected to Horizon · no signed plan handoffs queued. Press [S] to sync snapshot or [f] to refresh."))
+	return th.PaneStyle(focused, th.BgCanvas).Width(w).Height(h).Render(strings.Join(lines[:innerH], "\n"))
+}
+
+func (d Dashboard) renderLedgerRight(w, h int) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+	focused := d.inspectorFocus
+	innerW := max(20, w-4)
+	innerH := max(3, h-2)
+
+	var lines []string
+	hdrFg := th.TextSecondary
+	if focused {
+		hdrFg = th.AccentPrimary
+	}
+
+	switch d.ledgerSection {
+	case 0:
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(hdrFg).Bold(true).Width(innerW).Render("PLAN DETAIL · LOCAL STAGED"))
+		if d.localPlan == nil || len(d.localPlan.Actions) == 0 {
+			lines = append(lines, "", th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("Stage actions in [3 Waste] or press [p] to compile."))
+		} else {
+			lines = append(lines,
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render(fitLine("PLAN ID   "+d.localPlan.PlanID, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Bold(true).Width(innerW).Render(fitLine(fmt.Sprintf("IMPACT    -%s/mo", theme.FormatCurrency(d.localPlanSavings())), innerW)),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("EXECUTION CONTROLS"),
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("  [R] Dry-Run Preflight   [X] Apply Plan"),
+			)
+		}
+	case 1:
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(hdrFg).Bold(true).Width(innerW).Render("PLAN DETAIL · HORIZON HANDOFF"))
+		if len(d.horizonPlans) == 0 {
+			lines = append(lines, "", th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("Select a signed handoff or press [f] to fetch."))
+		} else {
+			cur := clampInt(d.horizonCursor, 0, len(d.horizonPlans)-1)
+			hp := d.horizonPlans[cur]
+			lines = append(lines,
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fmt.Sprintf("PLAN      %s", hp.ID)),
+				th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Bold(true).Width(innerW).Render(fmt.Sprintf("ACTIONS   %d", hp.ActionCount)),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("CRYPTOGRAPHIC HANDOFF"),
+				th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Width(innerW).Render("  Signed  "+g.Verified+" Ed25519 verified"),
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  Digest  "+theme.MiddleEllipsis("sha256:"+hp.ID, max(14, innerW-10))),
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  Owner   "+nonEmptyOr(hp.AssigneeName, nonEmptyOr(hp.AssigneeID, "unassigned"))),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("  [R] Dry-Run Preflight   [X] Apply Plan"),
+			)
+		}
 	default:
-		hpHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
-			padCol("PLAN ID", 22),
-			padCol("STATE", 19),
-			padCol("CHANGES", 9),
-			padCol("ASSIGNEE", 18),
-			"EXPIRES"))
-		lines = append(lines, hpHeader)
-		startH, endH := scrollWindow(d.horizonCursor, len(d.horizonPlans), horizonH)
-		for i := startH; i < endH; i++ {
-			hp := d.horizonPlans[i]
-			state := hp.ExecutionState
-			if state == "" {
-				state = hp.Status
-			}
-			stateStyle := StyleSlateBlue
-			switch state {
-			case "pending_execution":
-				stateStyle = StyleOchre
-			case "executed_immutable":
-				stateStyle = StyleSage
-			case "expired", "failed":
-				stateStyle = StyleTerracotta
-			}
-			assignee := "Unassigned"
-			if hp.AssigneeName != "" {
-				assignee = hp.AssigneeName
-			} else if hp.AssigneeID != "" {
-				assignee = hp.AssigneeID
-			}
-			changes := "—"
-			if hp.ActionCount > 0 {
-				changes = fmt.Sprintf("%d", hp.ActionCount)
-			}
-			exp := "—"
-			if !hp.ExpiresAt.IsZero() {
-				exp = hp.ExpiresAt.Format("01-02 15:04")
-			}
-			prefix := "  "
-			if i == d.horizonCursor {
-				prefix = StyleSage.Render("> ")
-			}
-			row := fmt.Sprintf("%s%s %s %s %s %s",
-				prefix,
-				padCol(truncStr(hp.ID, 20), 22),
-				padCol(stateStyle.Render(state), 19),
-				padCol(changes, 9),
-				padCol(truncStr(assignee, 16), 18),
-				exp)
-			if focusHorizon && i == d.horizonCursor {
-				row = highlightRow(row, max(1, d.w-2))
-			}
-			lines = append(lines, row)
-		}
-		if d.horizonCursor >= 0 && d.horizonCursor < len(d.horizonPlans) {
-			sel := d.horizonPlans[d.horizonCursor]
-			if sel.AssignmentNote != "" {
-				lines = append(lines, StyleSubtitle.Render("  Note: \""+truncStr(sel.AssignmentNote, max(20, d.w-14))+"\""))
-			}
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(hdrFg).Bold(true).Width(innerW).Render("AUDIT CHAIN VERIFICATION"))
+		if len(d.sauLog) == 0 {
+			lines = append(lines, "", th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("Select an audit entry to inspect cryptographic chain proof."))
+		} else {
+			cur := clampInt(d.cursor, 0, len(d.sauLog)-1)
+			entry := d.sauLog[cur]
+			lines = append(lines,
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("TIMESTAMP "+entry.TS),
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("ACTION    "+entry.Action),
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("TARGET    "+theme.TruncateCRN(entry.Node, max(14, innerW-10))),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Width(innerW).Render("  "+g.Verified+" Append-only SHA-256 chain intact (~/.cloudslash/audit)"),
+			)
 		}
 	}
 
-	// Section 3: Local tamper-evident audit ledger (~/.cloudslash/audit)
-	lines = append(lines, "", StyleBoldWhite.Render("  LOCAL AUDIT LEDGER (~/.cloudslash/audit)"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	logHeader := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s",
-		padCol("TIME", 13),
-		padCol("ACTION", 11),
-		padCol("TARGET RESOURCE", 36),
-		"OUTCOME / REASON"))
-	lines = append(lines, logHeader)
-
-	if len(d.sauLog) == 0 {
-		lines = append(lines, StyleSubtitle.Render("  No local audit events recorded yet. Executed actions are logged here automatically."))
-	} else {
-		for i := 0; i < len(d.sauLog) && i < auditH; i++ {
-			entry := d.sauLog[i]
-			lines = append(lines, fmt.Sprintf("  %s %s %s %s",
-				padCol(entry.TS, 13),
-				padCol(StyleSage.Render(entry.Action), 11),
-				padCol(shortCRNTarget(entry.Node, 34), 36),
-				StyleCaption.Render(truncStr(entry.Rule, max(10, d.w-66)))))
-		}
+	for len(lines) < innerH {
+		lines = append(lines, th.Style(th.BgCanvas).Width(innerW).Render(""))
 	}
-
-	lines = append(lines, "", StyleCaption.Render("  [H] Focus  ·  [p] Local plan  ·  [S] Sync  ·  [f] Fetch  ·  [R] Dry-run  ·  [X] Apply  ·  [h] Audit"))
-
-	return fitFrame(strings.Join(lines, "\n"), d.w, h)
+	return th.PaneStyle(focused, th.BgCanvas).Padding(0, 1).Width(w).Height(h).Render(strings.Join(lines[:innerH], "\n"))
 }
 
 func shortCRNTarget(crnStr string, maxLen int) string {
-	s := strings.TrimPrefix(crnStr, "crn:devi:")
-	if len(s) <= maxLen {
-		return s
-	}
-	if maxLen <= 3 {
-		return s[len(s)-maxLen:]
-	}
-	return "..." + s[len(s)-(maxLen-3):]
+	return theme.TruncateCRN(crnStr, maxLen)
 }

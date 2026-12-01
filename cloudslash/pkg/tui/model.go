@@ -10,9 +10,9 @@ import (
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/rosetta"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/swarm"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
-	"github.com/charmbracelet/bubbles/progress"
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/progress"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
 )
 
 // PaneState identifies the active capability pane in the Omni-Glass TUI.
@@ -248,7 +248,7 @@ type tickMsg time.Time
 func NewModel(e *swarm.Engine, g *graph.Graph, isMock bool, region string) Model {
 	s := spinner.New()
 	s.Spinner = spinner.Points
-	prog := progress.New(progress.WithGradient("#4E876A", "#C29B38"))
+	prog := progress.New(progress.WithDefaultBlend())
 
 	return Model{
 		spinner:        s,
@@ -306,7 +306,7 @@ func (m Model) Init() tea.Cmd {
 func NewModelViewer(ledgerEntries []LedgerEntry, region string) Model {
 	s := spinner.New()
 	s.Spinner = spinner.Points
-	prog := progress.New(progress.WithGradient("#4E876A", "#5E9C7C"))
+	prog := progress.New(progress.WithDefaultBlend())
 
 	if len(ledgerEntries) == 0 {
 		ledgerEntries = []LedgerEntry{{Status: "OK", Message: "S.A.U. daemon is active", At: time.Now()}}

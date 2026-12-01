@@ -324,7 +324,7 @@ func Install(ctx context.Context, ref string) (*InstallResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolver init failed: %w", err)
 	}
-	m, err := resolver.InstallCatalogRef(githubRef, version.Current, listed.Name)
+	m, err := resolver.InstallCatalogPlugin(githubRef, version.Current, listed)
 	if err != nil {
 		return nil, err
 	}

@@ -4,13 +4,13 @@
 package tui
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"testing"
 )
 
 func TestDetailActionShortcutRequiresConfirmation(t *testing.T) {
 	d := Dashboard{mode: ModeDetail, selected: &NodeRow{ID: "crn:devi:aws:us-east-1:ec2:instance:123:i-1"}, detailActions: []Action{{ID: "delete", Dangerous: true}}}
-	model, cmd := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	model, cmd := d.Update(tea.KeyPressMsg{Code: '1', Text: "1"})
 	next := model.(Dashboard)
 	if next.mode != ModeDetail || next.subView != "confirmAction" || next.pendingAction == nil || next.pendingAction.ID != "delete" {
 		t.Fatalf("action shortcut switched view or lost action: %+v", next)
@@ -18,7 +18,7 @@ func TestDetailActionShortcutRequiresConfirmation(t *testing.T) {
 	if cmd != nil {
 		t.Fatal("action executed before confirmation")
 	}
-	model, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	model, _ = next.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	next = model.(Dashboard)
 	if next.subView != "" || next.pendingAction != nil {
 		t.Fatal("confirmation cannot be cancelled")

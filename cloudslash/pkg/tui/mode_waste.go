@@ -5,149 +5,313 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/lipgloss/v2"
 )
 
-// ── Mode 3 — Waste & Sprawl ───────────────────────────────────────────────────
-
-func (d Dashboard) renderMode3(h int) string {
-	nodes := d.visibleNodesList()
-	wasteItems := d.wasteNodes()
-
-	totalWaste := 0.0
-	for _, n := range wasteItems {
-		totalWaste += n.Cost
+func (d Dashboard) wasteActionLabel(n *NodeRow) string {
+	switch strings.ToUpper(n.Verdict) {
+	case "DELETE":
+		return "DELETE"
+	case "FLAG":
+		return "RECLAIM"
+	case "RISK":
+		return "SHRINK"
+	case "BLOCK":
+		return "BLOCK"
+	default:
+		return "RECLAIM"
 	}
+}
 
-	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("FINOPS WASTE & RESOURCE SPRAWL"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	totalCost := 0.0
-	for _, n := range nodes {
-		totalCost += n.Cost
-	}
-	wasteRatio := 0.0
-	if totalCost > 0 {
-		wasteRatio = totalWaste / totalCost
-	}
-	wasteGauge := RenderProgressBar(wasteRatio, 16, StyleTerracotta)
-	banner := fmt.Sprintf("  Identified Waste: %s (%d items)  ·  Annualized: %s  ·  Share: %s %s",
-		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", totalWaste)),
-		len(wasteItems),
-		StyleTerracotta.Render(fmt.Sprintf("$%.2f/yr", totalWaste*12)),
-		wasteGauge,
-		StyleTerracotta.Render(fmt.Sprintf("%.0f%%", wasteRatio*100)))
-	lines = append(lines, banner)
-
-	var idle, unattached, other float64
-	for _, n := range wasteItems {
-		if state, ok := n.Props["State"].(string); ok && state == "available" {
-			unattached += n.Cost
-		} else if n.Props["is_waste"] == true {
-			idle += n.Cost
-		} else {
-			other += n.Cost
+func (d Dashboard) filteredWasteNodes() []*NodeRow {
+	all := d.wasteNodes()
+	var out []*NodeRow
+	q := strings.ToLower(strings.TrimSpace(d.searchQuery))
+	for _, n := range all {
+		act := d.wasteActionLabel(n)
+		if d.wasteActionFilter != "" && act != d.wasteActionFilter {
+			continue
 		}
-	}
-	categories := fmt.Sprintf("  %s %s   %s %s   %s %s",
-		StyleCaption.Render("Idle / flagged:"), StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", idle)),
-		StyleCaption.Render("Unattached:"), StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", unattached)),
-		StyleCaption.Render("Other findings:"), StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo", other)))
-	lines = append(lines, categories, "")
-
-	if d.searchActive {
-		lines = append(lines, "  "+d.searchInput.View())
-	} else if d.searchQuery != "" {
-		lines = append(lines, StyleCaption.Render(fmt.Sprintf("  Filter: %q (Esc clears)", d.searchQuery)))
-	}
-
-	if d.searchQuery != "" {
-		q := strings.ToLower(strings.TrimSpace(d.searchQuery))
-		filtered := make([]*NodeRow, 0, len(wasteItems))
-		for _, w := range wasteItems {
-			hay := strings.ToLower(w.Name + " " + w.ID + " " + w.Region + " " + w.Rtype + " " + w.Prov + " " + wasteReasonFor(w))
-			if strings.Contains(hay, q) {
-				filtered = append(filtered, w)
+		if q != "" {
+			hay := strings.ToLower(n.Name + " " + n.ID + " " + n.Prov + " " + n.Region + " " + act)
+			if !strings.Contains(hay, q) {
+				continue
 			}
 		}
-		wasteItems = filtered
+		out = append(out, n)
 	}
+	switch d.wasteGroupMode {
+	case 1: // By Provider
+		sort.SliceStable(out, func(i, j int) bool {
+			if out[i].Prov != out[j].Prov {
+				return out[i].Prov < out[j].Prov
+			}
+			return out[i].Cost > out[j].Cost
+		})
+	case 2: // By Action
+		sort.SliceStable(out, func(i, j int) bool {
+			ai, aj := d.wasteActionLabel(out[i]), d.wasteActionLabel(out[j])
+			if ai != aj {
+				return ai < aj
+			}
+			return out[i].Cost > out[j].Cost
+		})
+	}
+	return out
+}
 
-	if len(wasteItems) == 0 {
-		if d.searchQuery != "" {
-			lines = append(lines, StyleSubtitle.Render("  No waste items match your filter. Press [Esc] to clear."))
-		} else {
-			lines = append(lines, StyleSage.Render("  Zero idle, abandoned, or unattached resource waste detected."))
-			lines = append(lines, StyleCaption.Render("  All active infrastructure matches configured utilization and lifecycle profiles."))
+func (d Dashboard) wasteGroupLabel() string {
+	switch d.wasteGroupMode {
+	case 1:
+		return "Provider"
+	case 2:
+		return "Action"
+	default:
+		return "Flat"
+	}
+}
+
+func (d Dashboard) isResourceStaged(id string) bool {
+	if d.localPlan == nil {
+		return false
+	}
+	for _, a := range d.localPlan.Actions {
+		if a.CRN == id {
+			return true
 		}
-		return fitFrame(strings.Join(lines, "\n"), d.w, h)
+	}
+	return false
+}
+
+func (d Dashboard) renderMode3(h int) string {
+	if h < 1 {
+		return ""
+	}
+	th := d.activeTheme()
+	g := th.Glyphs
+
+	allWaste := d.wasteNodes()
+	if len(allWaste) == 0 {
+		msg := lipgloss.JoinVertical(lipgloss.Center,
+			th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Bold(true).Render(g.Optimal+" Zero waste detected"),
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render(
+				fmt.Sprintf("All %s resources pass active S.A.U. policy rules. Press [1] for Overview.", theme.FormatInt(d.total)),
+			),
+		)
+		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, msg,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
 	}
 
-	header := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s %s",
-		padCol("ACTION", 10),
-		padCol("RESOURCE", 30),
-		padCol("REGION", 12),
-		padCol("TYPE", 14),
-		padCol("BURN/MO", 12),
-		"REASON"))
-	lines = append(lines, header, StyleCaption.Render(rule(d.w-2)))
-
-	// Reserve 3 lines at the bottom for the selected item's detail/action footer.
-	listH := max(1, h-len(lines)-4)
-	cur := d.cursor
-	if cur >= len(wasteItems) {
-		cur = len(wasteItems) - 1
-	}
-	if cur < 0 {
-		cur = 0
-	}
-	start, end := scrollWindow(cur, len(wasteItems), listH)
-
-	for i := start; i < end; i++ {
-		w := wasteItems[i]
-		actionTag := StyleTerracotta.Render("DELETE")
-		if w.Verdict == "RISK" {
-			actionTag = StyleOchre.Render("SHRINK")
-		} else if w.Verdict == "FLAG" {
-			actionTag = StyleTerracotta.Render("RECLAIM")
-		} else if w.Verdict == "BLOCK" {
-			actionTag = StyleTerracotta.Render("BLOCK")
+	// Count action facets
+	var cDel, cShrink, cReclaim, cBlock int
+	for _, n := range allWaste {
+		switch d.wasteActionLabel(n) {
+		case "DELETE":
+			cDel++
+		case "SHRINK":
+			cShrink++
+		case "RECLAIM":
+			cReclaim++
+		case "BLOCK":
+			cBlock++
 		}
-
-		reason := wasteReasonFor(w)
-		name := friendlyResourceName(w, 28)
-
-		prefix := "  "
-		if i == cur {
-			prefix = StyleSage.Render("> ")
-		}
-
-		line := fmt.Sprintf("%s%s %s %s %s %s %s",
-			prefix,
-			padCol(actionTag, 10),
-			padCol(name, 30),
-			padCol(truncStr(w.Region, 10), 12),
-			padCol(truncStr(w.Rtype, 12), 14),
-			padCol(fmt.Sprintf("$%.2f", w.Cost), 12),
-			reason)
-		if i == cur {
-			line = highlightRow(line, max(1, d.w-2))
-		}
-		lines = append(lines, line)
 	}
 
-	// Selected finding summary strip for quick triage
-	sel := wasteItems[cur]
-	selName := friendlyResourceName(sel, 36)
-	lines = append(lines, "", StyleCaption.Render(rule(d.w-2)))
-	lines = append(lines, fmt.Sprintf("  %s %s  ·  %s %s  ·  %s %s",
-		StyleCaption.Render("Selected:"),
-		StyleBoldWhite.Render(selName),
-		StyleCaption.Render("Savings:"),
-		StyleTerracotta.Render(fmt.Sprintf("$%.2f/mo ($%.0f/yr)", sel.Cost, sel.Cost*12)),
-		StyleCaption.Render("Provider:"),
-		StyleSlateBlue.Render(strings.ToUpper(sel.Prov))))
+	stagedN := 0
+	stagedSav := d.localPlanSavings()
+	if d.localPlan != nil {
+		stagedN = len(d.localPlan.Actions)
+	}
 
-	return fitFrame(strings.Join(lines, "\n"), d.w, h)
+	// Row 0: Filter + Facets + Staged summary
+	filterPart := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("[/] Filter: ")
+	if d.searchActive {
+		filterPart = th.Style(th.BgCanvas).Foreground(th.AccentPrimary).Bold(true).Render("[/] " + d.searchInput.View())
+	} else if d.searchQuery != "" {
+		filterPart = th.Style(th.BgCanvas).Foreground(th.AccentPrimary).Render("[/] " + d.searchQuery)
+	}
+
+	facet := func(label, key string) string {
+		if d.wasteActionFilter == key {
+			return th.Style(th.AccentMuted).Foreground(th.AccentPrimary).Bold(true).Render("[" + label + "]")
+		}
+		return th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render(label)
+	}
+	facets := strings.Join([]string{
+		facet(fmt.Sprintf("All %d", len(allWaste)), ""),
+		facet(fmt.Sprintf("DELETE %d", cDel), "DELETE"),
+		facet(fmt.Sprintf("SHRINK %d", cShrink), "SHRINK"),
+		facet(fmt.Sprintf("RECLAIM %d", cReclaim), "RECLAIM"),
+		facet(fmt.Sprintf("BLOCK %d", cBlock), "BLOCK"),
+	}, "  ")
+
+	stagedStr := th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Bold(true).Render(
+		fmt.Sprintf("Staged: %d (-%s/mo)", stagedN, theme.FormatCurrency(stagedSav)),
+	)
+	leftTop := filterPart + "  " + th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(g.Pipe) + "  " + facets
+	topGap := max(1, d.w-lipglossWidth(leftTop)-lipglossWidth(stagedStr))
+	topRow := fitLine(leftTop+th.Style(th.BgCanvas).Render(strings.Repeat(" ", topGap))+stagedStr, d.w)
+	ruleRow := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, d.w))
+
+	waste := d.filteredWasteNodes()
+	const drawerH = 6
+	tableH := max(3, h-2-drawerH)
+
+	// Responsive columns (Priority 1: STG, ACTION, RESOURCE, BURN/MO; Priority 2 >= 105: REGION; Priority 3 >= 92: PROVIDER)
+	showRegion := d.w >= 105
+	showProv := d.w >= 92
+	fixedW := 4 + 9 + 11 // STG(4) + ACTION(9) + BURN(11) + spaces
+	if showProv {
+		fixedW += 9
+	}
+	if showRegion {
+		fixedW += 13
+	}
+	flexW := max(20, d.w-fixedW-8)
+	resW := max(16, (flexW*52)/100)
+	reasonW := max(10, flexW-resW)
+
+	hdrCells := []theme.Cell{
+		{Text: "STG", Width: 4, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "ACTION", Width: 8, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "RESOURCE", Width: resW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+	}
+	if showProv {
+		hdrCells = append(hdrCells, theme.Cell{Text: "PROVIDER", Width: 8, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)})
+	}
+	if showRegion {
+		hdrCells = append(hdrCells, theme.Cell{Text: "REGION", Width: 12, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)})
+	}
+	hdrCells = append(hdrCells,
+		theme.Cell{Text: "BURN/MO", Width: 10, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		theme.Cell{Text: "REASON", Width: reasonW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+	)
+	colHdr := th.RenderRow(hdrCells, th.BgCanvas, d.w, false)
+
+	var tableLines []string
+	tableLines = append(tableLines, colHdr, ruleRow)
+
+	listH := max(1, tableH-2)
+	if len(waste) == 0 {
+		empty := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(d.w).Render(
+			fmt.Sprintf("  %s No findings match filter. Clear with [Esc] or broaden [/].", g.Offline),
+		)
+		tableLines = append(tableLines, empty)
+	} else {
+		cur := clampInt(d.cursor, 0, len(waste)-1)
+		start, end := scrollWindow(cur, len(waste), listH)
+		for i := start; i < end; i++ {
+			n := waste[i]
+			sel := i == cur
+			rowBg := th.BgCanvas
+			if sel {
+				rowBg = th.BgSelection
+			}
+
+			chk := "[ ]"
+			if d.isResourceStaged(n.ID) {
+				chk = "[" + g.Check + "]"
+			}
+			if sel {
+				chk = g.Focus + chk
+			} else {
+				chk = " " + chk
+			}
+
+			act := d.wasteActionLabel(n)
+			_, actFg, actBg := th.StatusBadge(act, true)
+			if act == "BLOCK" {
+				actFg = th.StatusBlock
+				actBg = th.StatusBlockBg
+			}
+
+			resLabel := theme.Sanitize(n.Name)
+			if resLabel == "" {
+				resLabel = theme.TruncateCRN(n.ID, resW)
+			} else if n.shortID() != "" && n.shortID() != resLabel {
+				resLabel = fmt.Sprintf("%s (%s)", resLabel, n.shortID())
+			}
+
+			reason := nonEmptyOr(n.Engine, "s.a.u.")
+			if r, ok := n.Props["reason"].(string); ok && r != "" {
+				reason = theme.Sanitize(r)
+			} else if act == "BLOCK" {
+				reason = "BLOCKED: active graph dependency"
+			}
+
+			fgPrimary := th.TextPrimary
+			fgSecondary := th.TextSecondary
+			if act == "BLOCK" && !sel {
+				fgPrimary = th.TextMuted
+				fgSecondary = th.TextMuted
+			}
+
+			cells := []theme.Cell{
+				{Text: chk, Width: 4, Style: th.Style(rowBg).Foreground(th.AccentPrimary).Bold(sel)},
+				{Text: act, Width: 8, Style: th.Style(actBg).Foreground(actFg).Bold(true), KeepBg: true},
+				{Text: resLabel, Width: resW, Style: th.Style(rowBg).Foreground(fgPrimary).Bold(sel)},
+			}
+			if showProv {
+				cells = append(cells, theme.Cell{Text: nonEmptyOr(n.Prov, "local"), Width: 8, Style: th.Style(rowBg).Foreground(fgSecondary)})
+			}
+			if showRegion {
+				cells = append(cells, theme.Cell{Text: nonEmptyOr(n.Region, "global"), Width: 12, Style: th.Style(rowBg).Foreground(fgSecondary)})
+			}
+			cells = append(cells,
+				theme.Cell{Text: theme.FormatCurrency(n.Cost) + "/mo", Width: 10, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(fgPrimary).Bold(sel)},
+				theme.Cell{Text: reason, Width: reasonW, Style: th.Style(rowBg).Foreground(fgSecondary)},
+			)
+			tableLines = append(tableLines, th.RenderRow(cells, rowBg, d.w, sel))
+		}
+	}
+
+	for len(tableLines) < tableH {
+		tableLines = append(tableLines, th.Style(th.BgCanvas).Width(d.w).Render(""))
+	}
+
+	// Docked 6-row Contextual Preview Drawer on bg.surface
+	drawer := d.renderWastePreviewDrawer(waste, d.w, drawerH)
+	return fitFrame(topRow+"\n"+ruleRow+"\n"+strings.Join(tableLines[:tableH], "\n")+"\n"+drawer, d.w, h)
+}
+
+func (d Dashboard) renderWastePreviewDrawer(waste []*NodeRow, w, h int) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+	innerW := max(24, w-4)
+
+	if len(waste) == 0 {
+		return th.PaneStyle(false, th.BgSurface).Padding(0, 1).Width(w).Height(h).Render("")
+	}
+	cur := clampInt(d.cursor, 0, len(waste)-1)
+	n := waste[cur]
+	act := d.wasteActionLabel(n)
+	_, kg, _ := estimateNodeCarbon(n)
+	inEdges, outEdges := d.countNodeEdges(n.ID)
+	name := nonEmptyOr(n.Name, n.shortID())
+
+	hdrLeft := th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Render("SELECTED FINDING · " + name)
+	hdrRight := th.Style(th.BgSurface).Foreground(th.StatusFlag).Bold(true).Render(fmt.Sprintf("%s · -%s/mo", act, theme.FormatCurrency(n.Cost)))
+	hdrGap := max(1, innerW-lipglossWidth(hdrLeft)-lipglossWidth(hdrRight))
+
+	sauLine := fmt.Sprintf("%s Graph verified (%d inbound, %d outbound BadgerDB edges)", g.Verified, inEdges, outEdges)
+	sauFg := th.StatusOptimal
+	if act == "BLOCK" {
+		sauLine = fmt.Sprintf("%s S.A.U. BLOCKED (%d active dependencies in BadgerDB)", g.Block, inEdges+outEdges)
+		sauFg = th.StatusBlock
+	}
+
+	lines := []string{
+		hdrLeft + th.Style(th.BgSurface).Render(strings.Repeat(" ", hdrGap)) + hdrRight,
+		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("CRN       %s", theme.Sanitize(n.ID))),
+		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("EVIDENCE  Engine: %s · Carbon saved: %.0f kgCO2e/yr", nonEmptyOr(n.Engine, "s.a.u."), kg)),
+		th.Style(th.BgSurface).Foreground(sauFg).Width(innerW).Render("S.A.U.    " + sauLine),
+		th.Style(th.BgSurface).Foreground(th.TextMuted).Width(innerW).Render(
+			fmt.Sprintf("NEXT      [a] Stage %s   [p] Compile Plan   [Enter] Inspect   [x] Export CSV", act),
+		),
+	}
+	return th.PaneStyle(false, th.BgSurface).Padding(0, 1).Width(w).Height(h).Render(strings.Join(lines[:min(len(lines), max(1, h-2))], "\n"))
 }

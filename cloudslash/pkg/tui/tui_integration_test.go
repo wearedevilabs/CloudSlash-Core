@@ -12,7 +12,8 @@ import (
 	sdkcrn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func buildTestGraph(t *testing.T) *graph.Graph {
@@ -84,26 +85,26 @@ func TestOverviewIsInteractiveAndFreeOfFakeSparklines(t *testing.T) {
 	d := NewDashboardFromGraph(buildTestGraph(t))
 	d.w, d.h = 130, 36
 
-	view := d.View()
+	view := d.View().Content
 	if strings.Contains(view, "▃▅▇█") || strings.Contains(view, "▇▆▅▃") {
 		t.Fatal("overview still contains fabricated static sparklines")
 	}
-	if !strings.Contains(view, "▌ ") && !strings.Contains(view, "> ") {
+	if !strings.Contains(view, "▸") && !strings.Contains(view, ">") {
 		t.Fatal("overview tree does not show visible cursor highlight")
 	}
 
 	// Open search at wide width and confirm input is rendered.
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	m, _ := d.Update(tea.KeyPressMsg{Code: '/', Text: "/"})
 	next := m.(Dashboard)
 	if !next.searchActive {
 		t.Fatal("expected searchActive=true after /")
 	}
-	if !strings.Contains(next.View(), "/ ") {
+	if !strings.Contains(next.View().Content, "/ ") {
 		t.Fatal("search input not rendered in wide Overview mode")
 	}
 
 	// Sort cycling with 's'
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	m, _ = d.Update(tea.KeyPressMsg{Code: 's', Text: "s"})
 	sorted := m.(Dashboard)
 	if sorted.SortMode != "name" {
 		t.Fatalf("expected s to cycle sort from cost to name, got %q", sorted.SortMode)
@@ -113,12 +114,12 @@ func TestOverviewIsInteractiveAndFreeOfFakeSparklines(t *testing.T) {
 func TestResourcesLiveSyncAndDeterministicInspector(t *testing.T) {
 	d := *NewDashboardFromGraph(buildTestGraph(t))
 	d.w, d.h = 130, 36
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	m, _ := d.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
 	d = m.(Dashboard)
 
 	// Navigate until a leaf resource is selected.
 	for i := 0; i < len(d.visibleNodes) && d.GetSelectedResource() == nil; i++ {
-		m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		m, _ = d.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 		d = m.(Dashboard)
 	}
 	if d.selected == nil {
@@ -133,12 +134,12 @@ func TestResourcesLiveSyncAndDeterministicInspector(t *testing.T) {
 	}
 
 	// Tab toggles inspector focus, and j scrolls detailScroll.
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	d = m.(Dashboard)
 	if !d.inspectorFocus {
 		t.Fatal("Tab must focus inspector in ModeResources")
 	}
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m, _ = d.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	d = m.(Dashboard)
 	if d.detailScroll != 1 {
 		t.Fatalf("expected detailScroll=1 while inspector focused, got %d", d.detailScroll)
@@ -156,7 +157,7 @@ func TestCarbonEnterSelectsSortedHighlightedResource(t *testing.T) {
 	d.mode = ModeCarbon
 	d.cursor = 0
 
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ := d.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	next := m.(Dashboard)
 	if next.mode != ModeResources || next.selected == nil {
 		t.Fatal("Enter in Carbon mode did not open Resources inspector")
@@ -171,13 +172,13 @@ func TestWasteScrollingAndLedgerPlanDraft(t *testing.T) {
 	d.w, d.h = 130, 24
 
 	// Switch to Ledger and press Enter on staged plan action.
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'6'}})
+	m, _ := d.Update(tea.KeyPressMsg{Code: '6', Text: "6"})
 	d = m.(Dashboard)
-	view := d.View()
-	if !strings.Contains(view, "STAGED PLAN ACTIONS") || !strings.Contains(view, "vol-b") {
+	view := d.View().Content
+	if !strings.Contains(view, "LOCAL STAGED") || !strings.Contains(view, "vol-b") {
 		t.Fatalf("Ledger view missing staged plan action:\n%s", view)
 	}
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	d = m.(Dashboard)
 	if d.subView != "confirmAction" || d.pendingAction == nil {
 		t.Fatalf("Enter on staged plan action did not open confirmAction: subView=%q", d.subView)
@@ -194,23 +195,23 @@ func TestPluginsInstallInputConfirmAndOutdatedRender(t *testing.T) {
 	}
 	d.pluginOutdated = []ops.OutdatedItem{{Name: "custom-plugin", Current: "1.0.0", Latest: "1.2.0"}}
 
-	if !strings.Contains(d.View(), "update -> 1.2.0") {
+	if !strings.Contains(d.View().Content, "update 1.2.0") {
 		t.Fatal("Plugins view did not render inline outdated upgrade badge")
 	}
 
 	// Press 'i' -> install input must be visible.
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	m, _ := d.Update(tea.KeyPressMsg{Code: 'i', Text: "i"})
 	d = m.(Dashboard)
-	if !d.pluginInstallActive || !strings.Contains(d.View(), "ref > ") {
+	if !d.pluginInstallActive || !strings.Contains(d.View().Content, "ref > ") {
 		t.Fatal("Plugins install input was not rendered after pressing i")
 	}
 
 	// Esc closes install input; 'x' opens visible confirmation prompt.
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	d = m.(Dashboard)
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	m, _ = d.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
 	d = m.(Dashboard)
-	if !d.pluginConfirmUninstall || !strings.Contains(d.View(), "Confirm uninstall") {
+	if !d.pluginConfirmUninstall || !strings.Contains(d.View().Content, "Uninstall plugin") {
 		t.Fatal("Plugins uninstall confirmation was not rendered after pressing x")
 	}
 }
@@ -224,7 +225,7 @@ func TestAsyncScannerDemoToggleAndStatusAutoClear(t *testing.T) {
 	})
 	d.w, d.h = 120, 30
 
-	if !d.scanning || !strings.Contains(d.View(), "Scanning") {
+	if !d.scanning || !strings.Contains(d.View().Content, "Scanning") {
 		t.Fatal("expected scanning spinner screen before scan completes")
 	}
 
@@ -245,7 +246,7 @@ func TestAsyncScannerDemoToggleAndStatusAutoClear(t *testing.T) {
 	}
 
 	// Pressing 'D' triggers demo toggle scan.
-	m, cmd := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'D'}})
+	m, cmd := d.Update(tea.KeyPressMsg{Code: 'D', Text: "D"})
 	d = m.(Dashboard)
 	if !d.scanning || cmd == nil {
 		t.Fatal("pressing D did not initiate async demo toggle scan")
@@ -256,7 +257,7 @@ func TestAsyncScannerDemoToggleAndStatusAutoClear(t *testing.T) {
 func TestZeroStateIsProviderAgnostic(t *testing.T) {
 	d := NewDashboard()
 	d.w, d.h = 120, 30
-	view := d.View()
+	view := d.View().Content
 	for _, vendor := range []string{"AWS", "GCP", "Azure", "Linode", "Terraform", "OpenTofu"} {
 		if strings.Contains(view, vendor) {
 			t.Fatalf("zero-state view hardcoded provider-specific term %q", vendor)
@@ -284,7 +285,7 @@ func TestScrollWindowLargeList(t *testing.T) {
 	d.mode = ModeWaste
 	d.cursor = 45
 
-	view := d.View()
+	view := d.View().Content
 	if !strings.Contains(view, "res-45") {
 		t.Fatalf("Waste mode did not scroll to cursor=45; view:\n%s", view)
 	}
@@ -293,23 +294,23 @@ func TestScrollWindowLargeList(t *testing.T) {
 func TestTabBarFitsAt100ColumnsAndMatchesMouseHits(t *testing.T) {
 	d := NewDashboard()
 	d.w, d.h = 100, 28
-	chrome := d.renderChrome()
-	for _, tab := range horizonTabs {
+	chrome := d.renderTopChrome()
+	for _, tab := range d.tabLabels() {
 		if !strings.Contains(chrome, tab.label) {
 			t.Fatalf("tab %q clipped at width=100:\n%s", tab.label, chrome)
 		}
 	}
 
 	// Verify every tab center X resolves back to its exact mode.
-	offset := 2
-	for _, tab := range horizonTabs {
-		width := len(tab.label) + 2
+	offset := 2 + lipglossWidth(d.activeTheme().Glyphs.Brand+" CloudSlash") + 3
+	for _, tab := range d.tabLabels() {
+		width := lipglossWidth(tab.label)
 		centerX := offset + width/2
 		got, ok := d.modeAtTabX(centerX)
 		if !ok || got != tab.num {
 			t.Fatalf("modeAtTabX(%d) = (%d, %v), want (%d, true) for %q", centerX, got, ok, tab.num, tab.label)
 		}
-		offset += width + 1
+		offset += width + 2
 	}
 }
 
@@ -333,24 +334,61 @@ func TestHorizonSyncAndSignedPlanHandoffs(t *testing.T) {
 	}})
 	d = m.(Dashboard)
 
-	view := d.View()
-	if !strings.Contains(view, "● horizon") {
+	// Switch to Horizon Handoffs section ([B]) via [H]
+	m, _ = d.Update(tea.KeyPressMsg{Code: 'H', Text: "H"})
+	d = m.(Dashboard)
+
+	view := d.View().Content
+	if !strings.Contains(view, "HORIZON") {
 		t.Fatal("top chrome did not show connected Horizon indicator")
 	}
 	if !strings.Contains(view, "plan-signed-42") || !strings.Contains(view, "Alex Rivera") || !strings.Contains(view, "Dry-run in staging first") {
 		t.Fatalf("Ledger view did not render Horizon signed plan handoff with assignee & note:\n%s", view)
 	}
 
-	// Switch focus to Horizon plans ([H]) and move cursor down (j) to plan #2.
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'H'}})
-	d = m.(Dashboard)
-	m, _ = d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	// Move cursor down (j) to plan #2.
+	m, _ = d.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	d = m.(Dashboard)
 	if d.horizonCursor != 1 {
 		t.Fatalf("horizonCursor = %d, want 1", d.horizonCursor)
 	}
-	view2 := d.View()
+	view2 := d.View().Content
 	if !strings.Contains(view2, "Safe to apply after backup") {
 		t.Fatalf("expected second Horizon plan note after moving cursor:\n%s", view2)
+	}
+}
+
+func TestCockpitCompactASCIIGroupingAndSAUModal(t *testing.T) {
+	d := *NewDashboardFromGraph(buildTestGraph(t))
+	d.SetASCII(true)
+	d.w, d.h = 90, 28
+
+	// Compact mode renders 4-letter tab labels and ASCII brand mark
+	compactView := ansi.Strip(d.View().Content)
+	if !strings.Contains(compactView, "* CloudSlash") || !strings.Contains(compactView, "1 Over") {
+		t.Fatalf("expected compact ASCII chrome at 90x28:\n%s", compactView)
+	}
+
+	// Mode 3: 'g' cycles grouping (Flat -> Provider -> Action)
+	m, _ := d.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	d = m.(Dashboard)
+	m, _ = d.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	d = m.(Dashboard)
+	if d.wasteGroupMode != 1 {
+		t.Fatalf("expected wasteGroupMode=1 after 'g', got %d", d.wasteGroupMode)
+	}
+
+	// Mode 5: 'e' opens Egress Calculator modal
+	m, _ = d.Update(tea.KeyPressMsg{Code: '5', Text: "5"})
+	d = m.(Dashboard)
+	m, _ = d.Update(tea.KeyPressMsg{Code: 'e', Text: "e"})
+	d = m.(Dashboard)
+	if !d.egressCalcOpen || !strings.Contains(d.View().Content, "EGRESS & TRANSFER CALCULATOR") {
+		t.Fatal("expected Egress Calculator modal to open on 'e'")
+	}
+	m, _ = d.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	d = m.(Dashboard)
+	if d.egressCalcOpen {
+		t.Fatal("expected Esc to close Egress Calculator modal")
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/carbon"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -106,6 +106,19 @@ func formatRelativeTime(d time.Duration) string {
 
 // ── Shared Helpers ─────────────────────────────────────────────────────────────
 
+func clampInt(v, lo, hi int) int {
+	if hi < lo {
+		return lo
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
 func (d Dashboard) visibleNodesList() []*NodeRow {
 	var list []*NodeRow
 	for _, n := range d.visibleNodes {
@@ -138,7 +151,8 @@ func isNodeWaste(n *NodeRow) bool {
 
 func (d Dashboard) wasteNodes() []*NodeRow {
 	var waste []*NodeRow
-	for _, n := range d.visibleNodesList() {
+	for i := range d.display {
+		n := &d.display[i]
 		if isNodeWaste(n) {
 			waste = append(waste, n)
 		}

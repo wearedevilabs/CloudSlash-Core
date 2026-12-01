@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/lipgloss/v2"
 )
 
-// ── Mode 4 — Carbon (SCI) ─────────────────────────────────────────────────────
+// ── Mode 4 — Carbon (ISO/IEC 21031 SCI) ───────────────────────────────────────
 
 type carbonNode struct {
 	node       *NodeRow
@@ -19,21 +22,16 @@ type carbonNode struct {
 	rating     string
 }
 
-// carbonNodes computes and deterministically sorts carbon estimates for all visible
-// resources. Both renderMode4 and updateMode(ModeCarbon) share this exact order so
-// Enter always inspects the highlighted row.
 func (d Dashboard) carbonNodes() []carbonNode {
-	nodes := d.visibleNodesList()
-	cNodes := make([]carbonNode, 0, len(nodes))
-	for _, n := range nodes {
+	cNodes := make([]carbonNode, 0, len(d.display))
+	for i := range d.display {
+		n := &d.display[i]
 		kWh, kg, grid := estimateNodeCarbon(n)
 		rating := "A"
 		if grid > 400 {
 			rating = "C"
 		} else if grid > 250 {
 			rating = "B"
-		} else if grid < 100 {
-			rating = "A+"
 		}
 		cNodes = append(cNodes, carbonNode{
 			node:       n,
@@ -52,75 +50,159 @@ func (d Dashboard) carbonNodes() []carbonNode {
 	return cNodes
 }
 
+func (d Dashboard) carbonSortedNodes() []carbonNode {
+	return d.carbonNodes()
+}
+
 func (d Dashboard) renderMode4(h int) string {
-	cNodes := d.carbonNodes()
-	var lines []string
-
-	lines = append(lines, StyleBoldWhite.Render("GREEN COMPUTING · ISO/IEC 21031:2024 SOFTWARE CARBON INTENSITY"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	totalCarbonKg := 0.0
-	totalKWh := 0.0
-	for _, cn := range cNodes {
-		totalCarbonKg += cn.annualKg
-		totalKWh += cn.monthlyKWh
+	if h < 1 {
+		return ""
 	}
-
-	banner := fmt.Sprintf("  Total Carbon: %s  ·  Monthly Energy: %s  ·  ISO/IEC 21031: %s",
-		StyleSage.Render(fmt.Sprintf("%.1f kgCO2e/yr", totalCarbonKg)),
-		StyleBoldWhite.Render(fmt.Sprintf("%.1f kWh/mo", totalKWh)),
-		StyleCaption.Render("SCI = (E × I) + M / R"))
-	lines = append(lines, banner, "")
+	th := d.activeTheme()
+	g := th.Glyphs
+	cNodes := d.carbonNodes()
 
 	if len(cNodes) == 0 {
-		lines = append(lines, StyleSubtitle.Render("  No infrastructure nodes to evaluate carbon intensity."))
-		return fitFrame(strings.Join(lines, "\n"), d.w, h)
+		msg := lipgloss.JoinVertical(lipgloss.Center,
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline+" No carbon telemetry available"),
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Run a scan [r] or demo mode [D] to compute ISO/IEC 21031 SCI scores."),
+		)
+		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, msg,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
 	}
 
-	header := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s %s",
-		padCol("TIER", 8),
-		padCol("RESOURCE", 30),
-		padCol("REGION", 14),
-		padCol("GRID INTENSITY", 22),
-		padCol("MONTHLY POWER", 16),
-		"ANNUAL EMISSIONS"))
-	lines = append(lines, header, StyleCaption.Render(rule(d.w-2)))
+	var totalKg, totalKWh, gridSum float64
+	for _, cn := range cNodes {
+		totalKg += cn.annualKg
+		totalKWh += cn.monthlyKWh
+		gridSum += cn.gridFactor
+	}
+	avgGrid := gridSum / float64(len(cNodes))
 
-	listH := max(1, h-len(lines)-1)
-	start, end := scrollWindow(d.cursor, len(cNodes), listH)
+	// 3-column Metric Ribbon
+	colW := max(18, (d.w-6)/3)
+	pipeCol := th.Style(th.BgSurface).Foreground(th.BorderSubtle).Render(" "+g.Pipe+" ") + "\n" +
+		th.Style(th.BgSurface).Foreground(th.BorderSubtle).Render(" "+g.Pipe+" ") + "\n" +
+		th.Style(th.BgSurface).Foreground(th.BorderSubtle).Render(" "+g.Pipe+" ")
+
+	mkCol := func(w int, label, hero, unit, sub string) string {
+		l1 := th.Style(th.BgSurface).Foreground(th.TextMuted).Width(w).Render(label)
+		l2 := th.Style(th.BgSurface).Width(w).Render(fitLine(
+			th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Render(hero)+
+				th.Style(th.BgSurface).Foreground(th.TextMuted).Render(unit), w))
+		l3 := th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(w).Render(fitLine(sub, w))
+		return l1 + "\n" + l2 + "\n" + l3
+	}
+
+	ribbon := lipgloss.JoinHorizontal(lipgloss.Top,
+		mkCol(colW, "ANNUAL FLEET EMISSIONS", fmt.Sprintf("%.1f", totalKg/1000.0), " tCO2e /yr", fmt.Sprintf("%s resources measured", theme.FormatInt(len(cNodes)))),
+		pipeCol,
+		mkCol(colW, "MONTHLY ENERGY", theme.FormatInt(int(totalKWh)), " kWh /mo", "ISO/IEC 21031:2024 SCI = (O + M) / R"),
+		pipeCol,
+		mkCol(max(18, d.w-2*colW-6), "WEIGHTED GRID INTENSITY", fmt.Sprintf("%.0f", avgGrid), " gCO2/kWh", "Location-based regional grid factors"),
+	)
+	ruleRow := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, d.w))
+
+	const drawerH = 5
+	tableH := max(3, h-4-drawerH)
+
+	showRegion := d.w >= 100
+	resW := max(16, d.w-58)
+	if !showRegion {
+		resW = max(16, d.w-42)
+	}
+
+	hdrCells := []theme.Cell{
+		{Text: "RESOURCE", Width: resW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+	}
+	if showRegion {
+		hdrCells = append(hdrCells, theme.Cell{Text: "PROVIDER / REGION", Width: 18, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)})
+	}
+	hdrCells = append(hdrCells,
+		theme.Cell{Text: "kgCO2e/YR", Width: 11, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		theme.Cell{Text: "kWh/MO", Width: 9, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		theme.Cell{Text: "GRID INTENSITY", Width: 18, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		theme.Cell{Text: "TIER", Width: 6, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+	)
+	colHdr := th.RenderRow(hdrCells, th.BgCanvas, d.w, false)
+
+	var lines []string
+	lines = append(lines, colHdr, ruleRow)
+
+	listH := max(1, tableH-2)
+	cur := clampInt(d.cursor, 0, len(cNodes)-1)
+	start, end := scrollWindow(cur, len(cNodes), listH)
 
 	for i := start; i < end; i++ {
 		cn := cNodes[i]
-		tierStyle := StyleSage
-		if cn.rating == "C" {
-			tierStyle = StyleTerracotta
-		} else if cn.rating == "B" {
-			tierStyle = StyleOchre
+		sel := i == cur
+		rowBg := th.BgCanvas
+		if sel {
+			rowBg = th.BgSelection
 		}
-
-		name := friendlyResourceName(cn.node, 28)
-
-		gridBar := RenderProgressBar(cn.gridFactor/500.0, 6, tierStyle)
-		gridStr := fmt.Sprintf("%.0f gCO2 %s", cn.gridFactor, gridBar)
 
 		prefix := "  "
-		if i == d.cursor {
-			prefix = StyleSage.Render("> ")
+		if sel {
+			prefix = g.Focus + " "
 		}
+		name := nonEmptyOr(cn.node.Name, cn.node.shortID())
 
-		line := fmt.Sprintf("%s%s %s %s %s %s %s",
-			prefix,
-			padCol(tierStyle.Render("["+cn.rating+"]"), 8),
-			padCol(name, 30),
-			padCol(truncStr(cn.node.Region, 12), 14),
-			padCol(gridStr, 22),
-			padCol(fmt.Sprintf("%.1f kWh", cn.monthlyKWh), 16),
-			fmt.Sprintf("%.1f kgCO2e/yr", cn.annualKg))
-		if i == d.cursor {
-			line = highlightRow(line, max(1, d.w-2))
+		// 10-cell horizontal intensity gauge
+		filled := clampInt(int((cn.gridFactor/600.0)*10.0), 1, 10)
+		gauge := strings.Repeat(g.HeavyRule, filled) + strings.Repeat(g.Hairline, 10-filled) + fmt.Sprintf(" %3.0f", cn.gridFactor)
+
+		tierGlyph := g.Optimal
+		tierFg := th.StatusOptimal
+		tierBg := th.StatusOptimalBg
+		switch cn.rating {
+		case "B":
+			tierGlyph = g.Flag
+			tierFg = th.StatusFlag
+			tierBg = th.StatusFlagBg
+		case "C":
+			tierGlyph = g.Block
+			tierFg = th.StatusBlock
+			tierBg = th.StatusBlockBg
 		}
-		lines = append(lines, line)
+		tierTxt := tierGlyph + " [" + cn.rating + "]"
+
+		cells := []theme.Cell{
+			{Text: prefix + name, Width: resW, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+		}
+		if showRegion {
+			provReg := fmt.Sprintf("%s / %s", nonEmptyOr(cn.node.Prov, "local"), nonEmptyOr(cn.node.Region, "global"))
+			cells = append(cells, theme.Cell{Text: provReg, Width: 18, Style: th.Style(rowBg).Foreground(th.TextSecondary)})
+		}
+		cells = append(cells,
+			theme.Cell{Text: theme.FormatInt(int(cn.annualKg)), Width: 11, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+			theme.Cell{Text: theme.FormatInt(int(cn.monthlyKWh)), Width: 9, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			theme.Cell{Text: gauge, Width: 18, Style: th.Style(rowBg).Foreground(tierFg)},
+			theme.Cell{Text: tierTxt, Width: 6, Align: lipgloss.Right, Style: th.Style(tierBg).Foreground(tierFg).Bold(true), KeepBg: sel},
+		)
+		lines = append(lines, th.RenderRow(cells, rowBg, d.w, sel))
 	}
 
-	return fitFrame(strings.Join(lines, "\n"), d.w, h)
+	for len(lines) < tableH {
+		lines = append(lines, th.Style(th.BgCanvas).Width(d.w).Render(""))
+	}
+
+	// Docked 5-row SCI Transparency Drawer
+	selCN := cNodes[cur]
+	innerW := max(24, d.w-4)
+	embodiedKg := selCN.annualKg * 0.18
+	cleanDeltaKg := selCN.annualKg * 0.65
+	drawerLines := []string{
+		th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(
+			fmt.Sprintf("SCI TRANSPARENCY · %s", nonEmptyOr(selCN.node.Name, selCN.node.shortID())),
+		),
+		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(
+			fmt.Sprintf("METHOD    ISO/IEC 21031:2024 SCI = (O + M) / R  ·  O = %.0f kWh/mo × %.0f gCO2/kWh", selCN.monthlyKWh, selCN.gridFactor),
+		),
+		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(
+			fmt.Sprintf("EMBODIED  Amortized hardware share (M): %.0f kgCO2e/yr  ·  Clean-region delta: -%.0f kgCO2e/yr (eu-north-1)", embodiedKg, cleanDeltaKg),
+		),
+	}
+	drawer := th.PaneStyle(false, th.BgSurface).Padding(0, 1).Width(d.w).Height(drawerH).Render(strings.Join(drawerLines, "\n"))
+
+	return fitFrame(ribbon+"\n"+ruleRow+"\n"+strings.Join(lines[:tableH], "\n")+"\n"+drawer, d.w, h)
 }

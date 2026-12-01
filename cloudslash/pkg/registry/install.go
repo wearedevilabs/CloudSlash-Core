@@ -47,7 +47,7 @@ type lockFile struct {
 // configured and the ref is a registry ref; otherwise, and as a fallback,
 // the manifest is fetched peer-to-peer from GitHub.
 func (r *Resolver) InstallRef(ref *Ref, cliVersion string) (*manifest.Manifest, error) {
-	return r.installRef(ref, cliVersion, "")
+	return r.installRef(ref, cliVersion, "", nil)
 }
 
 // InstallCatalogRef binds a catalog slug to the publisher manifest before any
@@ -56,11 +56,60 @@ func (r *Resolver) InstallCatalogRef(ref *Ref, cliVersion, expectedName string) 
 	if expectedName == "" {
 		return nil, fmt.Errorf("registry: expected catalog name is required")
 	}
-	return r.installRef(ref, cliVersion, expectedName)
+	return r.installRef(ref, cliVersion, expectedName, nil)
 }
 
-func (r *Resolver) installRef(ref *Ref, cliVersion, expectedName string) (*manifest.Manifest, error) {
+// InstallCatalogPlugin installs a plugin from the live SaaS catalog, falling back
+// to the catalog's verified binary_url + checksum when the repository manifest
+// omits platform assets.
+func (r *Resolver) InstallCatalogPlugin(ref *Ref, cliVersion string, listed *CatalogPlugin) (*manifest.Manifest, error) {
+	if listed == nil || listed.Name == "" {
+		return nil, fmt.Errorf("registry: catalog plugin metadata is required")
+	}
+	return r.installRef(ref, cliVersion, listed.Name, listed)
+}
+
+func (r *Resolver) installRef(ref *Ref, cliVersion, expectedName string, listed *CatalogPlugin) (*manifest.Manifest, error) {
 	m, manifestURL, err := r.resolveManifest(ref)
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+	if (err != nil || len(m.Assets) == 0) && listed != nil && listed.BinaryURL != "" {
+		if m == nil {
+			m = &manifest.Manifest{
+				SchemaVersion: 2,
+				Name:          listed.Name,
+				Version:       listed.Version,
+				Type:          listed.Type,
+				Description:   listed.Description,
+				Source:        listed.Repository,
+			}
+		}
+		if m.SchemaVersion < 2 {
+			m.SchemaVersion = 2
+		}
+		if m.Entrypoints == nil {
+			m.Entrypoints = &manifest.Entrypoints{}
+		}
+		if m.Entrypoints.Binary == nil {
+			cmdName := filepath.Base(listed.BinaryURL)
+			if cmdName == "" || cmdName == "." || cmdName == "/" {
+				cmdName = "./" + listed.Name
+			}
+			m.Entrypoints.Binary = &manifest.BinaryEntrypoint{
+				Protocol: manifest.ProtocolGoPlugin,
+				Command:  cmdName,
+			}
+		} else if m.Entrypoints.Binary.Command == "" {
+			m.Entrypoints.Binary.Command = filepath.Base(listed.BinaryURL)
+		}
+		if _, assetErr := m.AssetFor(platform); assetErr != nil {
+			m.Assets = append(m.Assets, manifest.Asset{
+				Platform: platform,
+				URL:      listed.BinaryURL,
+				SHA256:   listed.Checksum,
+			})
+		}
+		err = nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +153,7 @@ func (r *Resolver) installRef(ref *Ref, cliVersion, expectedName string) (*manif
 		return m, nil
 	}
 
-	platform := runtime.GOOS + "/" + runtime.GOARCH
+	platform = runtime.GOOS + "/" + runtime.GOARCH
 	asset, err := m.AssetFor(platform)
 	if err != nil {
 		return m, err

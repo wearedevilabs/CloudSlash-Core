@@ -25,6 +25,7 @@ type CatalogPlugin struct {
 	Author          string   `json:"author_name"`
 	Repository      string   `json:"repository"`
 	BinaryURL       string   `json:"binary_url"`
+	Checksum        string   `json:"checksum"`
 	GRPCEndpoint    string   `json:"grpc_endpoint"`
 	SourceAvailable bool     `json:"source_available"`
 	Tags            []string `json:"tags"`

@@ -7,19 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestMouseKPIClicksAndWheelScroll(t *testing.T) {
 	d := NewDashboardFromGraph(buildTestGraph(t))
 	d.w, d.h = 124, 34
 
-	// Click 3rd KPI card ("WASTE IDENTIFIED") at relY=1 (Y=4) -> switches to ModeWaste.
-	m, _ := d.Update(tea.MouseMsg{
-		X:      62,
-		Y:      4,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+	// Click 3rd KPI column ("IDENTIFIED WASTE") at relY=1 (Y=3) -> switches to ModeWaste.
+	m, _ := d.Update(tea.MouseClickMsg{
+		X:      68,
+		Y:      3,
+		Button: tea.MouseLeft,
 	})
 	next := m.(Dashboard)
 	if next.mode != ModeWaste {
@@ -27,14 +26,13 @@ func TestMouseKPIClicksAndWheelScroll(t *testing.T) {
 	}
 
 	// Switch back to Overview and verify wheel down scrolls treeCursor.
-	m, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	m, _ = next.Update(tea.KeyPressMsg{Code: '1', Text: "1"})
 	next = m.(Dashboard)
 	before := next.treeCursor
-	m, _ = next.Update(tea.MouseMsg{
+	m, _ = next.Update(tea.MouseWheelMsg{
 		X:      20,
 		Y:      15,
-		Button: tea.MouseButtonWheelDown,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseWheelDown,
 	})
 	next = m.(Dashboard)
 	if len(next.visibleNodes) > 1 && next.treeCursor <= before {
@@ -47,21 +45,21 @@ func TestCommandPaletteOpensFiltersAndExecutes(t *testing.T) {
 	d.w, d.h = 124, 34
 
 	// Press ':' to open command palette.
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{':'}})
+	m, _ := d.Update(tea.KeyPressMsg{Code: ':', Text: ":"})
 	next := m.(Dashboard)
 	if !next.paletteOpen {
 		t.Fatal("expected paletteOpen=true after ':'")
 	}
-	if !strings.Contains(next.View(), "Command Palette") {
+	if !strings.Contains(next.View().Content, "COMMAND PALETTE") {
 		t.Fatal("expected Command Palette modal to render")
 	}
 
 	// Type "carbon" and press Enter -> switches to ModeCarbon.
 	for _, r := range "carbon" {
-		m, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m, _ = next.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 		next = m.(Dashboard)
 	}
-	m, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = next.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	next = m.(Dashboard)
 	if next.paletteOpen {
 		t.Fatal("expected paletteOpen=false after Enter")

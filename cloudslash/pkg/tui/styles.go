@@ -3,109 +3,64 @@
 
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/lipgloss/v2"
+)
 
-// CloudSlash TUI Design System
-// Warm obsidian surfaces, parchment typography, eucalyptus primary, terracotta waste accents.
+// DefaultTheme is the active Adaptive Slate-and-Cobalt theme (dark by default until tea.BackgroundColorMsg arrives).
+var DefaultTheme = theme.New(true, false, false)
+
+// Semantic color aliases backed by the 22-token Adaptive Slate-and-Cobalt palette.
 var (
-	// Base Surface Palette (Warm Obsidian & Slate)
-	ColorBaseBg  = lipgloss.Color("#0D100F") // Deep warm charcoal canvas
-	ColorSurface = lipgloss.Color("#151A18") // Elevated card / bar surface
-	ColorDivider = lipgloss.Color("#26302C") // Quiet eucalyptus-tinted hairline
-	ColorBorder  = lipgloss.Color("#3A7D6F") // Eucalyptus accent border for modals/focus
-	ColorCursor  = lipgloss.Color("#1B2A25") // Soft eucalyptus-tinted cursor row
+	ColorBaseBg    = lipgloss.Color("#0D1117")
+	ColorSurface   = lipgloss.Color("#141922")
+	ColorElevated  = lipgloss.Color("#1B2230")
+	ColorDivider   = lipgloss.Color("#263042")
+	ColorBorder    = lipgloss.Color("#3B4861")
+	ColorFocus     = lipgloss.Color("#6E9BFF")
+	ColorCursor    = lipgloss.Color("#1F2A3C")
+	ColorCursorDim = lipgloss.Color("#171D28")
 
-	// Typography Palette
-	ColorTextPrimary   = lipgloss.Color("#EFECE6") // Warm parchment off-white
-	ColorTextSecondary = lipgloss.Color("#9BA6A1") // Muted sage-gray
-	ColorTextCaption   = lipgloss.Color("#63706A") // Quiet caption slate
+	ColorTextPrimary   = lipgloss.Color("#E6EDF3")
+	ColorTextSecondary = lipgloss.Color("#9CA8BA")
+	ColorTextCaption   = lipgloss.Color("#7B879A")
 
-	// Semantic Accent Palette (Restrained & high-contrast)
-	ColorIndigo     = lipgloss.Color("#4BA692") // Brand primary eucalyptus & active focus
-	ColorIndigoBg   = lipgloss.Color("#2C6E5F") // Active tab pill background
-	ColorSage       = lipgloss.Color("#52C49B") // Emerald — optimal, verified, greenops
-	ColorOchre      = lipgloss.Color("#E9B44C") // Warm amber — review, warning, demo
-	ColorTerracotta = lipgloss.Color("#E06C53") // Terracotta — waste, deletions, violations
-	ColorSlateBlue  = lipgloss.Color("#64B5C9") // Muted teal-cyan — resources, topology, links
-	ColorViolet     = lipgloss.Color("#B8B2A6") // Warm stone — plans, plugins, audit ledger
+	ColorIndigo     = lipgloss.Color("#6E9BFF")
+	ColorIndigoBg   = lipgloss.Color("#1E2D4A")
+	ColorSage       = lipgloss.Color("#34D399")
+	ColorOchre      = lipgloss.Color("#FBBF24")
+	ColorRisk       = lipgloss.Color("#FB923C")
+	ColorTerracotta = lipgloss.Color("#F87171")
+	ColorSlateBlue  = lipgloss.Color("#60A5FA")
+	ColorViolet     = lipgloss.Color("#9CA8BA")
 
-	// Text Styles
-	StyleTitle       = lipgloss.NewStyle().Foreground(ColorTextPrimary).Bold(true)
-	StyleSubtitle    = lipgloss.NewStyle().Foreground(ColorTextSecondary)
-	StyleCaption     = lipgloss.NewStyle().Foreground(ColorTextCaption)
-	StyleIndigo      = lipgloss.NewStyle().Foreground(ColorIndigo).Bold(true)
-	StyleSage        = lipgloss.NewStyle().Foreground(ColorSage)
-	StyleOchre       = lipgloss.NewStyle().Foreground(ColorOchre)
-	StyleTerracotta  = lipgloss.NewStyle().Foreground(ColorTerracotta).Bold(true)
-	StyleSlateBlue   = lipgloss.NewStyle().Foreground(ColorSlateBlue)
-	StyleViolet      = lipgloss.NewStyle().Foreground(ColorViolet)
-	StyleBoldWhite   = lipgloss.NewStyle().Foreground(ColorTextPrimary).Bold(true)
-	StyleTableHeader = lipgloss.NewStyle().Foreground(ColorTextSecondary).Bold(true)
+	StyleTitle       = DefaultTheme.Style(ColorBaseBg).Foreground(ColorTextPrimary).Bold(true)
+	StyleSubtitle    = DefaultTheme.Style(ColorBaseBg).Foreground(ColorTextSecondary)
+	StyleCaption     = DefaultTheme.Style(ColorBaseBg).Foreground(ColorTextCaption)
+	StyleIndigo      = DefaultTheme.Style(ColorBaseBg).Foreground(ColorIndigo).Bold(true)
+	StyleSage        = DefaultTheme.Style(ColorBaseBg).Foreground(ColorSage)
+	StyleOchre       = DefaultTheme.Style(ColorBaseBg).Foreground(ColorOchre)
+	StyleTerracotta  = DefaultTheme.Style(ColorBaseBg).Foreground(ColorTerracotta).Bold(true)
+	StyleSlateBlue   = DefaultTheme.Style(ColorBaseBg).Foreground(ColorSlateBlue)
+	StyleViolet      = DefaultTheme.Style(ColorBaseBg).Foreground(ColorViolet)
+	StyleBoldWhite   = DefaultTheme.Style(ColorBaseBg).Foreground(ColorTextPrimary).Bold(true)
+	StyleTableHeader = DefaultTheme.Style(ColorBaseBg).Foreground(ColorTextCaption)
 
-	// Clean Typographic Badges
-	StyleBadgeWaste = lipgloss.NewStyle().
-			Foreground(ColorTerracotta).
-			Bold(true)
+	StyleBadgeWaste   = DefaultTheme.Style(DefaultTheme.StatusFlagBg).Foreground(DefaultTheme.StatusFlag).Bold(true)
+	StyleBadgeOptimal = DefaultTheme.Style(DefaultTheme.StatusOptimalBg).Foreground(DefaultTheme.StatusOptimal).Bold(true)
+	StyleBadgeBlock   = DefaultTheme.Style(DefaultTheme.StatusBlockBg).Foreground(DefaultTheme.StatusBlock).Bold(true)
+	StyleBadgeAnchor  = DefaultTheme.Style(DefaultTheme.StatusInfoBg).Foreground(DefaultTheme.StatusInfo).Bold(true)
+	StyleBadgeRisk    = DefaultTheme.Style(DefaultTheme.StatusRiskBg).Foreground(DefaultTheme.StatusRisk).Bold(true)
 
-	StyleBadgeOptimal = lipgloss.NewStyle().
-			Foreground(ColorSage).
-			Bold(true)
+	StyleKeyBadge = DefaultTheme.Style(ColorSurface).Foreground(ColorIndigo).Bold(true).Padding(0, 1)
+	StyleDemoBadge = DefaultTheme.Style(DefaultTheme.StatusFlagBg).Foreground(DefaultTheme.StatusFlag).Bold(true).Padding(0, 1)
 
-	StyleBadgeBlock = lipgloss.NewStyle().
-			Foreground(ColorTerracotta).
-			Bold(true)
+	StyleTabActive   = DefaultTheme.Style(ColorSurface).Foreground(ColorTextPrimary).Bold(true).Padding(0, 1)
+	StyleTabInactive = DefaultTheme.Style(ColorSurface).Foreground(ColorTextSecondary).Padding(0, 1)
+	StyleStatusBar   = DefaultTheme.Style(ColorSurface).Foreground(ColorTextSecondary)
 
-	StyleBadgeAnchor = lipgloss.NewStyle().
-			Foreground(ColorSlateBlue).
-			Bold(true)
-
-	StyleBadgeRisk = lipgloss.NewStyle().
-			Foreground(ColorOchre).
-			Bold(true)
-
-	StyleKeyBadge = lipgloss.NewStyle().
-			Foreground(ColorIndigo).
-			Background(ColorSurface).
-			Bold(true).
-			Padding(0, 1)
-
-	StyleDemoBadge = lipgloss.NewStyle().
-			Foreground(ColorBaseBg).
-			Background(ColorOchre).
-			Bold(true).
-			Padding(0, 1)
-
-	// Tab Styles
-	StyleTabActive = lipgloss.NewStyle().
-			Foreground(ColorTextPrimary).
-			Background(ColorIndigoBg).
-			Bold(true).
-			Padding(0, 1)
-
-	StyleTabInactive = lipgloss.NewStyle().
-			Foreground(ColorTextSecondary).
-			Padding(0, 1)
-
-	// Status Strip Style
-	StyleStatusBar = lipgloss.NewStyle().
-			Background(ColorSurface).
-			Foreground(ColorTextSecondary)
-
-	// Card & Container Styles
-	StyleCard = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(ColorDivider).
-			Background(ColorSurface).
-			Padding(0, 1)
-
-	StyleModal = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(ColorBorder).
-			Background(ColorSurface).
-			Padding(1, 2)
-
-	StyleCursorRow = lipgloss.NewStyle().
-			Background(ColorCursor).
-			Foreground(ColorTextPrimary).
-			Bold(true)
+	StyleCard      = DefaultTheme.PaneStyle(false, ColorSurface).Padding(0, 1)
+	StyleModal     = DefaultTheme.ModalStyle(false).Padding(1, 2)
+	StyleCursorRow = DefaultTheme.Style(ColorCursor).Foreground(ColorTextPrimary).Bold(true)
 )

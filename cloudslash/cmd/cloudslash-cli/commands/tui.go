@@ -6,9 +6,13 @@ package commands
 import (
 	"context"
 	"fmt"
+	"io"
+	"log"
+	"log/slog"
 	"os"
+	"path/filepath"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine"
@@ -29,11 +33,13 @@ var TuiCmd = &cobra.Command{
 var (
 	tuiDemo          bool
 	tuiAllowUnsigned bool
+	tuiASCII         bool
 )
 
 func init() {
 	TuiCmd.Flags().BoolVar(&tuiDemo, "demo", false, "Explore the dashboard with a clearly-labelled synthetic demo environment (no provider credentials needed)")
 	TuiCmd.Flags().BoolVar(&tuiAllowUnsigned, "allow-unsigned", false, "Allow execution of unsigned local plugins (for plugin development)")
+	TuiCmd.Flags().BoolVar(&tuiASCII, "ascii", false, "Use 1-cell ASCII fallback glyphs instead of Unicode geometric marks")
 }
 
 func runTUI(cmd *cobra.Command) {
@@ -62,10 +68,52 @@ func runTUI(cmd *cobra.Command) {
 		return g, nil
 	}
 
+	// Isolate Go logger, slog, os.Stdout, and os.Stderr so engine/mock/plugin
+	// output never leaks onto the Bubble Tea alt-screen.
+	var logSink *os.File
+	if home, err := os.UserHomeDir(); err == nil {
+		logDir := filepath.Join(home, ".cloudslash", "logs")
+		if mkErr := os.MkdirAll(logDir, 0o750); mkErr == nil {
+			if lf, openErr := os.OpenFile(filepath.Join(logDir, "tui.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); openErr == nil {
+				logSink = lf
+			}
+		}
+	}
+	if logSink == nil {
+		if dn, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
+			logSink = dn
+		}
+	}
+
+	origStdout, origStderr := os.Stdout, os.Stderr
+	if logSink != nil {
+		defer logSink.Close()
+		log.SetOutput(logSink)
+		slog.SetDefault(slog.New(slog.NewTextHandler(logSink, nil)))
+		os.Stdout = logSink
+		os.Stderr = logSink
+		defer func() {
+			os.Stdout = origStdout
+			os.Stderr = origStderr
+		}()
+	} else {
+		log.SetOutput(io.Discard)
+		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
+
 	m := tui.NewDashboardWithScanner(tuiDemo, scanFn)
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	if tuiASCII {
+		m.SetASCII(true)
+	}
+	var opts []tea.ProgramOption
+	if in, out, err := tea.OpenTTY(); err == nil {
+		defer in.Close()
+		defer out.Close()
+		opts = append(opts, tea.WithInput(in), tea.WithOutput(out))
+	}
+	p := tea.NewProgram(m, opts...)
 	if _, err := p.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
+		fmt.Fprintf(origStderr, "TUI error: %v\n", err)
 		os.Exit(1)
 	}
 }

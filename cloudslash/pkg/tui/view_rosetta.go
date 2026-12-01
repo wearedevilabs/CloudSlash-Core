@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/provenance"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 type RosettaView struct {
@@ -22,13 +22,13 @@ type RosettaView struct {
 
 func NewRosettaView() *RosettaView {
 	return &RosettaView{
-		viewport: viewport.New(0, 0),
+		viewport: viewport.New(),
 	}
 }
 
 func (m *RosettaView) SetSize(width, height int) {
-	m.viewport.Width = width
-	m.viewport.Height = height
+	m.viewport.SetWidth(width)
+	m.viewport.SetHeight(height)
 	m.renderContent()
 }
 
@@ -96,5 +96,5 @@ func (m *RosettaView) View() string {
 		return ""
 	}
 	border := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(ColorDivider).Padding(1, 2)
-	return border.Width(m.viewport.Width).Height(m.viewport.Height).Render(m.viewport.View())
+	return border.Width(m.viewport.Width()).Height(m.viewport.Height()).Render(m.viewport.View())
 }

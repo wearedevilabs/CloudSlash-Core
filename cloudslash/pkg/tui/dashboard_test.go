@@ -151,7 +151,7 @@ func TestDashboardModesRenderCleanly(t *testing.T) {
 
 	for _, m := range modes {
 		d.mode = m.mode
-		out := d.View()
+		out := d.View().Content
 		if out == "" {
 			t.Fatalf("%s rendered empty view", m.name)
 		}

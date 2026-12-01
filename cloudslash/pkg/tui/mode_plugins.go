@@ -8,92 +8,227 @@ import (
 	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/lipgloss/v2"
 )
 
-// ── Mode 7 — Plugins ──────────────────────────────────────────────────────────
-
+// PluginRow aliases ops.PluginStatus for Mode 7 Plugin Manager.
 type PluginRow = ops.PluginStatus
 
 func (d Dashboard) renderMode7(h int) string {
-	var lines []string
-	lines = append(lines, StyleBoldWhite.Render("UNIVERSAL PLUGIN ARCHITECTURE · ISOLATED RUNTIMES"))
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-
-	// Build outdated lookup map so available upgrades show inline.
-	outdatedMap := make(map[string]ops.OutdatedItem, len(d.pluginOutdated))
-	for _, item := range d.pluginOutdated {
-		outdatedMap[item.Name] = item
+	if h < 1 {
+		return ""
 	}
+	th := d.activeTheme()
+	g := th.Glyphs
 
+	// Top Segmented Switcher: [A] Installed | [B] Live Registry + Publish hint
+	seg := func(idx int, label string) string {
+		if d.pluginSection == idx {
+			return th.Style(th.AccentMuted).Foreground(th.AccentPrimary).Bold(true).Render(g.Focus + " " + label)
+		}
+		return th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("  " + label)
+	}
+	regCount := fmt.Sprintf("%d", len(d.registryPlugins))
+	if !d.registryLoaded {
+		regCount = "loading"
+	}
+	segA := seg(0, fmt.Sprintf("[A] Installed (%d)", len(d.pluginRows)))
+	segB := seg(1, fmt.Sprintf("[B] Live Registry (%s)", regCount))
+	pipe := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(" " + g.Pipe + " ")
+	pubHint := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("H Switch  ·  Publish: cs plugin publish")
+	leftSegs := segA + pipe + segB
+	segGap := max(1, d.w-lipglossWidth(leftSegs)-lipglossWidth(pubHint))
+	topSwitcher := fitLine(leftSegs+th.Style(th.BgCanvas).Render(strings.Repeat(" ", segGap))+pubHint, d.w)
+	rule := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, d.w))
+
+	topLines := []string{topSwitcher, rule}
 	if d.pluginInstallActive {
-		lines = append(lines,
-			StyleOchre.Render("  Install plugin (Enter to install · Esc to cancel):"),
-			"  "+d.pluginInstallInput.View(),
-			StyleCaption.Render(rule(d.w-2)),
+		topLines = append(topLines,
+			th.Style(th.BgSurface).Foreground(th.AccentPrimary).Bold(true).Width(d.w).Render(" INSTALL PLUGIN  "+d.pluginInstallInput.View()+"  (Enter install · Esc cancel)"),
+			rule,
 		)
-	} else if d.pluginConfirmUninstall {
-		name := d.selectedPluginName()
-		lines = append(lines,
-			StyleTerracotta.Render(fmt.Sprintf("  Confirm uninstall of %q? Press [x] again to remove, or [Esc] to cancel.", name)),
-			StyleCaption.Render(rule(d.w-2)),
-		)
-	} else if d.pluginBusy {
-		lines = append(lines,
-			StyleOchre.Render("  Plugin operation in progress..."),
-			StyleCaption.Render(rule(d.w-2)),
+	} else if d.pluginConfirmUninstall && len(d.pluginRows) > 0 && d.pluginSection == 0 {
+		cur := clampInt(d.pluginCursor, 0, len(d.pluginRows)-1)
+		topLines = append(topLines,
+			th.Style(th.StatusBlockBg).Foreground(th.StatusBlock).Bold(true).Width(d.w).Render(
+				fmt.Sprintf(" %s Uninstall plugin %q? Press [x] again to confirm or [Esc] to cancel.", g.Block, d.pluginRows[cur].Name),
+			),
+			rule,
 		)
 	}
 
-	header := StyleTableHeader.Render(fmt.Sprintf("  %s %s %s %s %s",
-		padCol("PLUGIN NAME", 20),
-		padCol("VERSION", 12),
-		padCol("RUNTIME", 12),
-		padCol("SOURCE / PATH", 26),
-		"STATUS"))
-	lines = append(lines, header, StyleCaption.Render(rule(d.w-2)))
+	if d.pluginSection == 1 {
+		return d.renderLiveRegistryView(h, topLines, rule)
+	}
 
 	if len(d.pluginRows) == 0 {
-		lines = append(lines, "")
-		lines = append(lines, StyleSubtitle.Render("  No out-of-process plugins installed in ~/.cloudslash/plugins/"))
-		lines = append(lines, StyleCaption.Render("  All sources, analyzers, and actions are supplied by installed plugins."))
-		lines = append(lines, "")
-		lines = append(lines, StyleSage.Render("  Install or scaffold a plugin:"))
-		lines = append(lines, "    [i]  Install from registry or github:owner/repo")
-		lines = append(lines, "    $ cs plugin create <name>")
-	} else {
-		listH := max(1, h-len(lines)-3)
-		start, end := scrollWindow(d.pluginCursor, len(d.pluginRows), listH)
-		for i := start; i < end; i++ {
-			p := d.pluginRows[i]
-			cursor := "  "
-			if i == d.pluginCursor {
-				cursor = StyleSage.Render("> ")
-			}
-			status := StyleSage.Render(p.Status)
-			if p.Status == "unsigned" {
-				status = StyleOchre.Render("unsigned")
-			}
-			if item, ok := outdatedMap[p.Name]; ok && item.Latest != "" {
-				status = StyleOchre.Render(fmt.Sprintf("update -> %s", item.Latest))
-			}
-
-			row := fmt.Sprintf("%s%s %s %s %s %s",
-				cursor,
-				padCol(truncStr(p.Name, 18), 20),
-				padCol(truncStr(p.Version, 10), 12),
-				padCol(truncStr(p.Type, 10), 12),
-				padCol(truncStr(p.Source, 24), 26),
-				status)
-			if i == d.pluginCursor {
-				row = highlightRow(row, max(1, d.w-2))
-			}
-			lines = append(lines, row)
-		}
+		msg := lipgloss.JoinVertical(lipgloss.Center,
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline+" No plugins found in ~/.cloudslash/plugins"),
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Press [H] to browse Live Registry, [i] to install, or [r] to reload."),
+		)
+		topBlock := strings.Join(topLines, "\n") + "\n"
+		availH := max(1, h-len(topLines))
+		return fitFrame(topBlock+lipgloss.Place(d.w, availH, lipgloss.Center, lipgloss.Center, msg,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas))), d.w, h)
 	}
 
-	lines = append(lines, "")
-	lines = append(lines, StyleCaption.Render(rule(d.w-2)))
-	lines = append(lines, StyleCaption.Render("  [i] Install  ·  [o] Outdated  ·  [u] Update  ·  [U] Update All  ·  [x] Uninstall  ·  [r] Reload"))
+	const footerH = 4
+	tableH := max(3, h-len(topLines)-footerH)
 
-	return fitFrame(strings.Join(lines, "\n"), d.w, h)
+	srcW := max(14, d.w-59)
+	hdr := th.RenderRow([]theme.Cell{
+		{Text: "PLUGIN", Width: 18, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "VERSION", Width: 10, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "RUNTIME", Width: 11, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "SOURCE / PATH", Width: srcW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "STATUS", Width: 16, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+	}, th.BgCanvas, d.w, false)
+
+	var tableLines []string
+	tableLines = append(tableLines, hdr, rule)
+
+	listH := max(1, tableH-2)
+	cur := clampInt(d.pluginCursor, 0, len(d.pluginRows)-1)
+	start, end := scrollWindow(cur, len(d.pluginRows), listH)
+
+	for i := start; i < end; i++ {
+		p := d.pluginRows[i]
+		sel := i == cur
+		rowBg := th.BgCanvas
+		if sel {
+			rowBg = th.BgSelection
+		}
+		prefix := "  "
+		if sel {
+			prefix = g.Focus + " "
+		}
+
+		runtime := nonEmptyOr(p.Type, "gRPC")
+
+		statusKey := "READY"
+		statusLabel := nonEmptyOr(p.Status, "ready")
+		for _, od := range d.pluginOutdated {
+			if od.Name == p.Name && od.Latest != "" && od.Latest != od.Current {
+				statusKey = "UPDATE"
+				statusLabel = "update " + od.Latest
+				break
+			}
+		}
+		if d.pluginBusy && sel {
+			statusLabel = d.spinner.View() + " checking"
+		}
+		_, stFg, stBg := th.StatusBadge(statusKey, sel)
+		stText := g.Optimal + " " + statusLabel
+		if statusKey == "UPDATE" {
+			stText = g.Flag + " " + statusLabel
+		}
+
+		tableLines = append(tableLines, th.RenderRow([]theme.Cell{
+			{Text: prefix + theme.Sanitize(p.Name), Width: 18, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+			{Text: nonEmptyOr(p.Version, "v1.0.0"), Width: 10, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: "[" + runtime + "]", Width: 11, Style: th.Style(th.AccentMuted).Foreground(th.AccentPrimary), KeepBg: true},
+			{Text: theme.TruncateCRN(nonEmptyOr(p.Source, "local"), srcW), Width: srcW, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: stText, Width: 16, Align: lipgloss.Right, Style: th.Style(stBg).Foreground(stFg).Bold(true), KeepBg: sel},
+		}, rowBg, d.w, sel))
+	}
+
+	for len(tableLines) < tableH {
+		tableLines = append(tableLines, th.Style(th.BgCanvas).Width(d.w).Render(""))
+	}
+
+	selP := d.pluginRows[cur]
+	innerW := max(24, d.w-4)
+	var footLines []string
+	if d.pluginLogsOpen {
+		footLines = []string{
+			th.Style(th.BgSurface).Foreground(th.AccentPrimary).Bold(true).Width(innerW).Render(fitLine("PLUGIN STDERR RING BUFFER · "+theme.Sanitize(selP.Name)+"  ([l] close)", innerW)),
+			th.Style(th.BgSurface).Foreground(th.TextMuted).Width(innerW).Render(fitLine("  No stderr errors captured in ring buffer (plugin stdout/stderr isolated from alt-screen).", innerW)),
+		}
+	} else {
+		footLines = []string{
+			th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("PLUGIN DETAIL · "+theme.Sanitize(selP.Name), innerW)),
+			th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(
+				fitLine(fmt.Sprintf("  Source: %s  ·  [i] Install  [o] Outdated  [u] Update  [l] Logs  [x] Uninstall  [r] Reload", nonEmptyOr(selP.Source, "local")), innerW),
+			),
+		}
+	}
+	footer := th.PaneStyle(false, th.BgSurface).Padding(0, 1).Width(d.w).Height(footerH).Render(strings.Join(footLines, "\n"))
+
+	out := strings.Join(append(topLines, tableLines[:tableH]...), "\n") + "\n" + footer
+	return fitFrame(out, d.w, h)
+}
+
+func (d Dashboard) renderLiveRegistryView(h int, topLines []string, rule string) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+	topBlock := strings.Join(topLines, "\n") + "\n"
+	availH := max(1, h-len(topLines))
+
+	if !d.registryLoaded {
+		msg := th.Style(th.BgCanvas).Foreground(th.StatusInfo).Bold(true).Render(d.spinner.View() + " Fetching live catalog from registry.cloudslash.dev...")
+		return fitFrame(topBlock+lipgloss.Place(d.w, availH, lipgloss.Center, lipgloss.Center, msg,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas))), d.w, h)
+	}
+	if d.registryErr != "" {
+		msg := lipgloss.JoinVertical(lipgloss.Center,
+			th.Style(th.BgCanvas).Foreground(th.StatusBlock).Bold(true).Render(g.Block+" Registry fetch failed: "+theme.Sanitize(d.registryErr)),
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Press [r] to retry, or [H] to return to Installed plugins."),
+		)
+		return fitFrame(topBlock+lipgloss.Place(d.w, availH, lipgloss.Center, lipgloss.Center, msg,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas))), d.w, h)
+	}
+	if len(d.registryPlugins) == 0 {
+		msg := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render(g.Offline + " Live registry returned 0 plugins. Press [r] to refresh.")
+		return fitFrame(topBlock+lipgloss.Place(d.w, availH, lipgloss.Center, lipgloss.Center, msg,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas))), d.w, h)
+	}
+
+	const footerH = 4
+	tableH := max(3, availH-footerH)
+	descW := max(16, d.w-58)
+	hdr := th.RenderRow([]theme.Cell{
+		{Text: "PLUGIN", Width: 20, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "VERSION", Width: 10, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "TYPE", Width: 11, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "AUTHOR", Width: 13, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "DESCRIPTION", Width: descW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+	}, th.BgCanvas, d.w, false)
+
+	var tableLines []string
+	tableLines = append(tableLines, hdr, rule)
+	listH := max(1, tableH-2)
+	cur := clampInt(d.registryCursor, 0, len(d.registryPlugins)-1)
+	start, end := scrollWindow(cur, len(d.registryPlugins), listH)
+	for i := start; i < end; i++ {
+		p := d.registryPlugins[i]
+		sel := i == cur
+		rowBg := th.BgCanvas
+		if sel {
+			rowBg = th.BgSelection
+		}
+		prefix := "  "
+		if sel {
+			prefix = g.Focus + " "
+		}
+		tableLines = append(tableLines, th.RenderRow([]theme.Cell{
+			{Text: prefix + theme.Sanitize(p.Name), Width: 20, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+			{Text: nonEmptyOr(p.Version, "latest"), Width: 10, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: "[" + nonEmptyOr(p.Type, "plugin") + "]", Width: 11, Style: th.Style(th.AccentMuted).Foreground(th.AccentPrimary), KeepBg: true},
+			{Text: nonEmptyOr(p.Author, "community"), Width: 13, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: theme.Sanitize(p.Description), Width: descW, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+		}, rowBg, d.w, sel))
+	}
+	for len(tableLines) < tableH {
+		tableLines = append(tableLines, th.Style(th.BgCanvas).Width(d.w).Render(""))
+	}
+
+	selP := d.registryPlugins[cur]
+	innerW := max(24, d.w-4)
+	footLines := []string{
+		th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("REGISTRY PLUGIN · "+theme.Sanitize(selP.Name)+"  (Enter to install)", innerW)),
+		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(fitLine("  Repo: "+nonEmptyOr(selP.Repository, "registry.cloudslash.dev")+"  ·  Publish yours: cs plugin publish --version=v1.0.0", innerW)),
+	}
+	footer := th.PaneStyle(false, th.BgSurface).Padding(0, 1).Width(d.w).Height(footerH).Render(strings.Join(footLines, "\n"))
+	return fitFrame(topBlock+strings.Join(tableLines[:tableH], "\n")+"\n"+footer, d.w, h)
 }

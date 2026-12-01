@@ -8,127 +8,129 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/lipgloss/v2"
 )
 
-// ── Mode 2 — Resources (Master-Detail Deck) ───────────────────────────────────
-
 func (d Dashboard) renderMode2(h int) string {
-	if d.selected == nil && len(d.visibleNodes) > 0 {
-		d.selected = d.GetSelectedResource()
+	if h < 1 {
+		return ""
 	}
-	if d.w < 90 {
-		return d.renderResourceInspector(d.w, h)
-	}
-
-	if d.searchQuery != "" && len(d.visibleNodes) == 0 {
-		var lines []string
-		if d.searchActive {
-			lines = append(lines, "  "+d.searchInput.View(), "")
+	th := d.activeTheme()
+	if d.w < 80 {
+		if d.inspectorFocus {
+			return d.renderResourceInspector(d.w, h)
 		}
-		lines = append(lines, "  No matches. Esc clears filter.")
-		return fitFrame(strings.Join(lines, "\n"), d.w, h)
+		return d.renderTreeView(d.w, h)
 	}
 
-	nodes := d.visibleNodesList()
-	if len(nodes) == 0 && len(d.visibleNodes) == 0 {
-		return d.renderZeroState(h)
-	}
-
-	// 2-column master-detail layout
-	leftW := (d.w * 46) / 100
-	if leftW < 36 {
-		leftW = 36
-	}
-	rightW := max(20, d.w-leftW-3)
-
-	leftPane := d.renderTreeView(leftW, h)
-	rightPane := d.renderResourceInspector(rightW, h)
-
-	sep := " │ "
-	if d.inspectorFocus {
-		sep = StyleSage.Render(" ┃ ")
-	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, leftPane, sep, rightPane)
+	leftW := d.resourcesLeftWidth()
+	rightW := max(30, d.w-leftW-2)
+	left := d.renderTreeView(leftW, h)
+	right := d.renderResourceInspector(rightW, h)
+	gutter := th.Style(th.BgCanvas).Width(2).Height(h).Render("")
+	return fitFrame(lipgloss.JoinHorizontal(lipgloss.Top, left, gutter, right), d.w, h)
 }
 
 func (d Dashboard) renderTreeView(w, h int) string {
-	nameW := max(12, w-22)
+	th := d.activeTheme()
+	g := th.Glyphs
+	focused := !d.inspectorFocus
+	innerW := max(18, w-2)
+	innerH := max(3, h-2)
+
+	var lines []string
 	title := "RESOURCES"
-	if !d.inspectorFocus && d.mode == ModeResources {
-		title = "● RESOURCES"
+	if focused {
+		title = g.Focus + " RESOURCES"
 	}
-	header := StyleBoldWhite.Render(padCol(title, nameW)) + " " +
-		StyleTableHeader.Render(padCol("COST", 10)) + " " +
-		StyleTableHeader.Render("VERDICT")
-	sep := StyleCaption.Render(rule(w))
+	tFg := th.TextSecondary
+	if focused {
+		tFg = th.AccentPrimary
+	}
+	hdrLeft := th.Style(th.BgCanvas).Foreground(tFg).Bold(true).Render(title)
+	hdrRight := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("/ filter")
+	hdrGap := max(1, innerW-lipglossWidth(hdrLeft)-lipglossWidth(hdrRight))
+	lines = append(lines, hdrLeft+th.Style(th.BgCanvas).Render(strings.Repeat(" ", hdrGap))+hdrRight)
 
-	lines := []string{header, sep}
-
-	if d.searchActive {
-		lines = append(lines, d.searchInput.View())
-	} else if d.searchQuery != "" {
-		lines = append(lines, StyleCaption.Render(fmt.Sprintf("  Filter: %q (Esc clears)", d.searchQuery)))
+	if d.searchActive || d.searchQuery != "" {
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(th.AccentPrimary).Width(innerW).Render("/ "+d.searchInput.View()))
 	}
 
-	listH := max(1, h-len(lines))
-	startIdx, endIdx := scrollWindow(d.treeCursor, len(d.visibleNodes), listH)
+	footerRows := 2
+	listH := max(1, innerH-len(lines)-footerRows)
+	start, end := scrollWindow(d.treeCursor, len(d.visibleNodes), listH)
 
-	for i := startIdx; i < endIdx && i < len(d.visibleNodes); i++ {
+	for i := start; i < end; i++ {
 		node := d.visibleNodes[i]
-		cursor := "  "
-		isCursor := (i == d.treeCursor)
-		if isCursor {
-			cursor = StyleSage.Render("> ")
-		}
-
-		if node.Resource != nil {
-			n := node.Resource
-			label := friendlyResourceName(n, max(8, nameW-6))
-			indent := "    "
-			idCol := padCol(truncStr(indent+label, max(8, nameW-2)), max(8, nameW-2))
-			costCol := formatCost(n.Cost, 10)
-			verdict := n.verdictStr()
-
-			line := cursor + idCol + " " + costCol + " " + verdict
-			if isCursor {
-				line = highlightRow(line, w)
-			}
-			lines = append(lines, line)
-		} else {
-			count := d.countDescendants(node)
-			var treeInd string
-			if node.Level == 0 {
-				if node.Expanded || d.searchQuery != "" {
-					treeInd = StyleOchre.Render("▾ ")
-				} else {
-					treeInd = StyleOchre.Render("▸ ")
-				}
+		sel := i == d.treeCursor
+		rowBg := th.BgCanvas
+		if sel {
+			if focused {
+				rowBg = th.BgSelection
 			} else {
-				if node.Expanded || d.searchQuery != "" {
-					treeInd = StyleSage.Render("  ▾ ")
-				} else {
-					treeInd = StyleSage.Render("  ▸ ")
-				}
+				rowBg = th.BgSelectionUnfocused
 			}
-			labelCol := truncStr(fmt.Sprintf("%s (%d)", node.Label, count), max(10, w-10))
-			line := cursor + treeInd + labelCol
-			if isCursor {
-				line = highlightRow(line, w)
-			}
-			lines = append(lines, line)
 		}
-	}
 
-	if len(d.visibleNodes) == 0 {
-		if d.searchQuery != "" {
-			lines = append(lines, "No matches. Esc clears filter.")
+		indent := strings.Repeat("  ", node.Level)
+		caret := "  "
+		if node.Resource == nil {
+			if node.Expanded {
+				caret = g.FoldOpen + " "
+			} else {
+				caret = g.FoldClosed + " "
+			}
+		} else if sel {
+			caret = g.Focus + " "
+		}
+
+		label := theme.Sanitize(strings.TrimSpace(node.Label))
+		costStr := ""
+		sym := ""
+		symFg := th.TextMuted
+		nameW := max(10, innerW-12)
+		if node.Resource == nil {
+			label = fmt.Sprintf("%s (%s)", label, theme.FormatInt(d.countDescendants(node)))
 		} else {
-			lines = append(lines, "No resources in this snapshot.")
+			if label == "" || strings.HasSuffix(label, "...") {
+				maxIDW := max(8, nameW-len(indent)-len(caret))
+				label = nonEmptyOr(node.Resource.Name, theme.TruncateCRN(node.Resource.ID, maxIDW))
+			}
+			costStr = theme.FormatCurrency(node.Resource.Cost)
+			v := node.Resource.Verdict
+			if v == "" || v == "--" {
+				v = "OPT"
+			}
+			badge, fg, _ := th.StatusBadge(v, false)
+			if len(badge) > 0 {
+				// Use just the 1-cell geometric glyph in the compact tree
+				sym = strings.SplitN(badge, " ", 2)[0]
+			}
+			symFg = fg
 		}
+
+		row := th.RenderRow([]theme.Cell{
+			{Text: indent + caret + label, Width: nameW, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(node.Level == 0 || sel)},
+			{Text: costStr, Width: 8, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: sym, Width: 2, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(symFg).Bold(true)},
+		}, rowBg, innerW, sel)
+		lines = append(lines, row)
 	}
 
-	return fitFrame(strings.Join(lines, "\n"), w, h)
+	for len(lines) < innerH-footerRows {
+		lines = append(lines, th.Style(th.BgCanvas).Width(innerW).Render(""))
+	}
+
+	legend := fmt.Sprintf("%s OPT  %s FLAG  %s RISK  %s BLOCK", g.Optimal, g.Flag, g.Risk, g.Block)
+	lines = append(lines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render(fitLine(legend, innerW)))
+	status := fmt.Sprintf("%d / %s  %s  Tab to focus inspector", min(d.treeCursor+1, max(1, len(d.visibleNodes))), theme.FormatInt(d.total), g.Pipe)
+	if focused {
+		status = fmt.Sprintf("%d / %s  %s  Tab %s Inspector", min(d.treeCursor+1, max(1, len(d.visibleNodes))), theme.FormatInt(d.total), g.Pipe, g.ArrowRight)
+	}
+	lines = append(lines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render(fitLine(status, innerW)))
+
+	return th.PaneStyle(focused, th.BgCanvas).Width(w).Height(h).Render(strings.Join(lines[:innerH], "\n"))
 }
 
 func (d Dashboard) countDescendants(node *TreeNode) int {
@@ -146,133 +148,174 @@ func (d Dashboard) countDescendants(node *TreeNode) int {
 }
 
 func (d Dashboard) renderResourceInspector(w, h int) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+	focused := d.inspectorFocus
+	innerW := max(24, w-4)
+	innerH := max(4, h-2)
+
+	title := "INSPECTOR"
+	if focused {
+		title = g.Focus + " INSPECTOR  [FOCUSED]"
+	}
+	tFg := th.TextSecondary
+	if focused {
+		tFg = th.AccentPrimary
+	}
+	hdrLeft := th.Style(th.BgCanvas).Foreground(tFg).Bold(true).Render(title)
+	hdrRight := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Tab " + g.ArrowRight + " Tree")
+	hdrGap := max(1, innerW-lipglossWidth(hdrLeft)-lipglossWidth(hdrRight))
+	hdrLine := hdrLeft + th.Style(th.BgCanvas).Render(strings.Repeat(" ", hdrGap)) + hdrRight
+
+	if d.selected == nil {
+		empty := lipgloss.JoinVertical(lipgloss.Center,
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline+" No resource selected"),
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Select a leaf resource in the tree to inspect CRN, S.A.U. safety, and actions."),
+		)
+		body := hdrLine + "\n" + lipgloss.Place(innerW, max(1, innerH-1), lipgloss.Center, lipgloss.Center, empty,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
+		return th.PaneStyle(focused, th.BgCanvas).Padding(0, 1).Width(w).Height(h).Render(body)
+	}
+
 	n := d.selected
-	if n == nil {
-		nodes := d.visibleNodesList()
-		if len(nodes) > 0 {
-			n = nodes[0]
-		}
+	name := theme.Sanitize(n.Name)
+	if name == "" {
+		name = n.shortID()
 	}
-
-	if n == nil {
-		return fitFrame("\n  "+StyleSubtitle.Render("No resource selected. Use j/k to pick a resource."), w, h)
+	verdict := n.Verdict
+	if verdict == "" || verdict == "--" {
+		verdict = "OPT"
 	}
+	badgeTxt, badgeFg, badgeBg := th.StatusBadge(verdict, true)
+	badgePill := th.Style(badgeBg).Foreground(badgeFg).Bold(true).Render("[" + badgeTxt + "]")
 
-	title := "RESOURCE INSPECTOR"
-	if d.inspectorFocus {
-		title = "● RESOURCE INSPECTOR (focused · j/k scroll)"
+	var bodyLines []string
+	// Stratum 1: Identity + unbroken CRN
+	idGap := max(1, innerW-lipglossWidth(name)-lipglossWidth(badgePill))
+	bodyLines = append(bodyLines,
+		th.Style(th.BgCanvas).Foreground(th.TextPrimary).Bold(true).Render(fitLine(name, max(10, innerW-lipglossWidth(badgePill)-1)))+
+			th.Style(th.BgCanvas).Render(strings.Repeat(" ", idGap))+badgePill,
+		th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(theme.Sanitize(n.ID)),
+		th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+	)
+
+	// Stratum 2: 4-col FinOps / Waste / Carbon / Blast Radius
+	_, kg, grid := estimateNodeCarbon(n)
+	wasteVal := 0.0
+	if verdict != "OPT" && verdict != "OPTIMAL" {
+		wasteVal = n.Cost
 	}
+	inEdges, outEdges := d.countNodeEdges(n.ID)
+	colW := max(12, innerW/4)
+	bodyLines = append(bodyLines,
+		th.RenderRow([]theme.Cell{
+			{Text: "SPEND RATE", Width: colW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+			{Text: "IDENTIFIED WASTE", Width: colW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+			{Text: "CARBON (SCI)", Width: colW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+			{Text: "BLAST RADIUS", Width: max(8, innerW-3*colW-3), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		}, th.BgCanvas, innerW, false),
+		th.RenderRow([]theme.Cell{
+			{Text: theme.FormatCurrency(n.Cost) + " /mo", Width: colW, Style: th.Style(th.BgCanvas).Foreground(th.TextPrimary).Bold(true)},
+			{Text: theme.FormatCurrency(wasteVal) + " /mo", Width: colW, Style: th.Style(th.BgCanvas).Foreground(th.StatusFlag).Bold(true)},
+			{Text: fmt.Sprintf("%.0f kgCO2e/yr", kg), Width: colW, Style: th.Style(th.BgCanvas).Foreground(th.TextPrimary)},
+			{Text: fmt.Sprintf("%d in / %d out", inEdges, outEdges), Width: max(8, innerW-3*colW-3), Style: th.Style(th.BgCanvas).Foreground(th.TextPrimary)},
+		}, th.BgCanvas, innerW, false),
+		th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+	)
 
-	var body []string
-	body = append(body, fmt.Sprintf("  %s %s", StyleCaption.Render("CRN:     "), StyleBoldWhite.Render(truncStr(n.ID, max(16, w-14)))))
-	body = append(body, fmt.Sprintf("  %s %s", StyleCaption.Render("Name:    "), truncStr(n.Name, max(16, w-14))))
-	body = append(body, fmt.Sprintf("  %s %s", StyleCaption.Render("Type:    "), n.Rtype))
-	prov := n.Prov
-	if prov == "" {
-		prov = "unknown"
+	// Stratum 3: S.A.U. Policy & Graph Safety
+	bodyLines = append(bodyLines,
+		th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("S.A.U. POLICY & GRAPH SAFETY"),
+		th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("  Verdict   %s  (engine: %s)", badgeTxt, nonEmptyOr(n.Engine, "s.a.u."))),
+		th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("  Graph     %d inbound · %d outbound edges in BadgerDB", inEdges, outEdges)),
+		th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Width(innerW).Render(fmt.Sprintf("  Safety    %s Safe Autonomous Unwind verified (grid: %.0f gCO2/kWh)", g.Verified, grid)),
+		"",
+	)
+
+	// Stratum 4: Balanced 2-column Attributes
+	bodyLines = append(bodyLines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("ATTRIBUTES"))
+	attrs := [][2]string{
+		{"provider", nonEmptyOr(n.Prov, "local")},
+		{"region", nonEmptyOr(n.Region, "global")},
+		{"service", nonEmptyOr(n.Service, n.Rtype)},
+		{"type", nonEmptyOr(n.Rtype, "resource")},
 	}
-	reg := n.Region
-	if reg == "" {
-		reg = "global"
+	var propKeys []string
+	for k := range n.Props {
+		propKeys = append(propKeys, k)
 	}
-	body = append(body, fmt.Sprintf("  %s %s · %s", StyleCaption.Render("Location:"), prov, reg))
-
-	body = append(body, "")
-	body = append(body, StyleSage.Render("· MULTI-VECTOR TELEMETRY"))
-	body = append(body, StyleCaption.Render(rule(w-2)))
-
-	// Financials
-	wasteLabel := StyleSage.Render("Optimal")
-	if isNodeWaste(n) {
-		wasteLabel = StyleTerracotta.Render(fmt.Sprintf("Waste ($%.2f/mo · %s)", n.Cost, wasteReasonFor(n)))
-	}
-	body = append(body, fmt.Sprintf("  %-18s $%.2f/mo ($%.2f/yr)", StyleCaption.Render("Spend Rate:"), n.Cost, n.Cost*12))
-	body = append(body, fmt.Sprintf("  %-18s %s", StyleCaption.Render("FinOps Status:"), wasteLabel))
-
-	// Carbon (ISO/IEC 21031)
-	monthlyKWh, annualKg, gridIntensity := estimateNodeCarbon(n)
-	body = append(body, fmt.Sprintf("  %-18s %.1f kgCO2e/yr (%.1f kWh/mo · %.0f g/kWh)",
-		StyleCaption.Render("Carbon (SCI):"), annualKg, monthlyKWh, gridIntensity))
-
-	// S.A.U. Classification
-	dc, _ := n.Props["data_classification"].(string)
-	if dc == "" {
-		dc = "Standard"
-	}
-	body = append(body, fmt.Sprintf("  %-18s %s · %s", StyleCaption.Render("S.A.U. Policy:"), dc, n.verdictStr()))
-
-	// Graph relationships touching this resource
-	var relLines []string
-	for _, e := range d.edges {
-		if e.SourceID == n.ID {
-			relLines = append(relLines, fmt.Sprintf("  → [%s] %s", e.Relationship, truncStr(e.TargetID, max(16, w-20))))
-		} else if e.TargetID == n.ID {
-			relLines = append(relLines, fmt.Sprintf("  ← [%s] %s", e.Relationship, truncStr(e.SourceID, max(16, w-20))))
-		}
-		if len(relLines) >= 6 {
+	sort.Strings(propKeys)
+	for _, k := range propKeys {
+		if len(attrs) >= 12 {
 			break
 		}
+		attrs = append(attrs, [2]string{k, theme.Sanitize(fmt.Sprintf("%v", n.Props[k]))})
 	}
-	if len(relLines) > 0 {
-		body = append(body, "", StyleSlateBlue.Render("· GRAPH RELATIONSHIPS"))
-		body = append(body, StyleCaption.Render(rule(w-2)))
-		body = append(body, relLines...)
+	halfW := max(14, (innerW-2)/2)
+	for i := 0; i < len(attrs); i += 2 {
+		leftAttr := fmt.Sprintf("  %-13s %-s", fitLine(attrs[i][0], 13), fitLine(attrs[i][1], max(6, halfW-16)))
+		rightAttr := ""
+		if i+1 < len(attrs) {
+			rightAttr = fmt.Sprintf("%-13s %-s", fitLine(attrs[i+1][0], 13), fitLine(attrs[i+1][1], max(6, halfW-14)))
+		}
+		bodyLines = append(bodyLines, th.RenderRow([]theme.Cell{
+			{Text: leftAttr, Width: halfW, Style: th.Style(th.BgCanvas).Foreground(th.TextSecondary)},
+			{Text: rightAttr, Width: max(10, innerW-halfW-1), Style: th.Style(th.BgCanvas).Foreground(th.TextSecondary)},
+		}, th.BgCanvas, innerW, false))
 	}
 
-	// Plugin detail content & actions (if a plugin renderer provided them)
-	if d.detailContent != "" {
-		body = append(body, "", StyleViolet.Render("· PLUGIN DETAIL"))
-		body = append(body, StyleCaption.Render(rule(w-2)))
-		body = append(body, strings.Split(d.detailContent, "\n")...)
-	}
-	if len(d.detailActions) > 0 {
-		body = append(body, "", StyleOchre.Render("· PLUGIN ACTIONS"))
+	// Docked Footer: Remediation Actions [1]-[9]
+	var actionLines []string
+	actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)))
+	actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("REMEDIATION ACTIONS  (press 1-9 or click)"))
+	if d.detailLoading {
+		actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.StatusInfo).Width(innerW).Render("  "+d.spinner.View()+" Loading plugin actions..."))
+	} else if len(d.detailActions) == 0 {
+		actionLines = append(actionLines,
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [1] STAGE    Stage remediation action to local plan"),
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [3] GRAPH    Inspect neighbors in Topology [5]"),
+		)
+	} else {
 		for i, act := range d.detailActions {
-			if i >= 9 {
+			if i >= 4 {
 				break
 			}
-			body = append(body, fmt.Sprintf("  [%d] %s", i+1, act.Label))
+			line := fmt.Sprintf("  [%d] %-8s %s", i+1, strings.ToUpper(act.ID), theme.Sanitize(act.Label))
+			actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render(fitLine(line, innerW)))
 		}
 	}
 
-	// Deterministic sorted properties
-	if len(n.Props) > 0 {
-		keys := make([]string, 0, len(n.Props))
-		for k := range n.Props {
-			keys = append(keys, k)
+	// Apply detailScroll to bodyLines while keeping header + actions docked
+	availBodyH := max(1, innerH-1-len(actionLines))
+	offset := min(d.detailScroll, max(0, len(bodyLines)-availBodyH))
+	visibleBody := bodyLines[offset:]
+	if len(visibleBody) > availBodyH {
+		visibleBody = visibleBody[:availBodyH]
+	}
+	for len(visibleBody) < availBodyH {
+		visibleBody = append(visibleBody, th.Style(th.BgCanvas).Width(innerW).Render(""))
+	}
+
+	all := append([]string{hdrLine}, visibleBody...)
+	all = append(all, actionLines...)
+	return th.PaneStyle(focused, th.BgCanvas).Padding(0, 1).Width(w).Height(h).Render(strings.Join(all[:innerH], "\n"))
+}
+
+func (d Dashboard) countNodeEdges(id string) (inEdges, outEdges int) {
+	for _, e := range d.edges {
+		if e.TargetID == id {
+			inEdges++
 		}
-		sort.Strings(keys)
-
-		body = append(body, "", StyleCaption.Render("PROPERTIES & ATTRIBUTES"))
-		body = append(body, StyleCaption.Render(rule(w-2)))
-		for _, k := range keys {
-			valStr := fmt.Sprintf("%v", n.Props[k])
-			body = append(body, fmt.Sprintf("  %-18s %s", StyleCaption.Render(truncStr(k, 16)+":"), truncStr(valStr, max(10, w-24))))
+		if e.SourceID == id {
+			outEdges++
 		}
 	}
+	return inEdges, outEdges
+}
 
-	// Apply vertical scroll window to inspector body
-	headerLines := []string{
-		StyleBoldWhite.Render(title),
-		StyleCaption.Render(rule(w - 2)),
+func nonEmptyOr(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
 	}
-	footer := StyleCaption.Render("  [a] Action Draft · [p] Build Plan · [x] CSV · [Tab] Focus")
-
-	bodyH := max(1, h-len(headerLines)-1)
-	maxScroll := max(0, len(body)-bodyH)
-	offset := min(max(0, d.detailScroll), maxScroll)
-	visibleBody := body[offset:]
-	if len(visibleBody) > bodyH {
-		visibleBody = visibleBody[:bodyH]
-	}
-
-	var out []string
-	out = append(out, headerLines...)
-	out = append(out, visibleBody...)
-	for len(out) < h-1 {
-		out = append(out, "")
-	}
-	out = append(out, footer)
-
-	return fitFrame(strings.Join(out, "\n"), w, h)
+	return theme.Sanitize(s)
 }

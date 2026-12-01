@@ -21,10 +21,12 @@ import (
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/audit"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
-	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // ── Mode constants ────────────────────────────────────────────────────────────
@@ -131,6 +133,11 @@ type pluginActionMsg struct {
 	text     string
 	err      error
 	outdated []ops.OutdatedItem // set for "outdated"
+}
+
+type registryCatalogMsg struct {
+	plugins []registry.CatalogPlugin
+	err     error
 }
 
 // ── Domain types ──────────────────────────────────────────────────────────────
@@ -446,6 +453,28 @@ type Dashboard struct {
 	pluginConfirmUninstall bool
 	pluginBusy             bool               // an async plugin op is running
 	pluginOutdated         []ops.OutdatedItem // populated by [o]utdated
+	pluginLogsOpen         bool
+	pluginSection          int // 0=[A] Installed | 1=[B] Live Registry
+	registryPlugins        []registry.CatalogPlugin
+	registryLoaded         bool
+	registryErr            string
+	registryCursor         int
+
+	// Charm v2 Theme, Chrome, Overlays & Mode Cockpit state
+	theme             theme.Theme
+	isDark            bool
+	noColor           bool
+	asciiMode         bool
+	unseenTabs        map[int]bool
+	wasteGroupMode    int    // 0=Flat, 1=Provider, 2=Action
+	wasteActionFilter string // "" | DELETE | SHRINK | RECLAIM | BLOCK
+	ledgerSection     int    // 0=[A] Local Staged | 1=[B] Horizon Handoffs | 2=[C] Audit Ledger
+	sauConfirmInput   textinput.Model
+	egressCalcOpen    bool
+	egressSrcInput    textinput.Model
+	egressDstInput    textinput.Model
+	egressGBInput     textinput.Model
+	egressFocusField  int
 }
 
 // ── Constructor ───────────────────────────────────────────────────────────────
@@ -463,20 +492,44 @@ func NewDashboard() *Dashboard {
 	sp.Spinner = spinner.Dot
 	sp.Style = StyleSage
 
+	sauConfirm := textinput.New()
+	sauConfirm.Placeholder = "yes"
+	sauConfirm.Prompt = "> "
+
+	eSrc := textinput.New()
+	eSrc.Placeholder = "us-east-1"
+	eDst := textinput.New()
+	eDst.Placeholder = "eu-west-1"
+	eGB := textinput.New()
+	eGB.Placeholder = "1000"
+
 	return &Dashboard{
 		mode:               ModeOverview,
 		spinner:            sp,
 		searchInput:        searchIn,
 		pluginInstallInput: pluginInstall,
+		sauConfirmInput:    sauConfirm,
+		egressSrcInput:     eSrc,
+		egressDstInput:     eDst,
+		egressGBInput:      eGB,
 		clouds:             []string{},
 		cfgVals:            map[string]string{},
 		treeCursor:         0,
 		scrollOffset:       0,
 		treeState:          make(map[string]bool),
+		unseenTabs:         make(map[int]bool),
+		isDark:             true,
+		theme:              theme.New(true, false, false),
 		paneRouter:         NewPaneRouter(),
 		SortMode:           "cost", // default sort by cost descending
 		SortOrder:          false,
 	}
+}
+
+// SetASCII enables the --ascii 1-cell glyph fallback set.
+func (d *Dashboard) SetASCII(ascii bool) {
+	d.asciiMode = ascii
+	d.theme = theme.New(d.isDark, d.noColor, d.asciiMode)
 }
 
 // NewDashboardFromGraph builds an in-process Dashboard seeded from an already
@@ -624,7 +677,7 @@ func nodeToMap(n *graph.Node) map[string]interface{} {
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 func (d Dashboard) Init() tea.Cmd {
-	cmds := []tea.Cmd{loadConfigCmd(), loadAuditCmd(), loadHorizonStatusCmd()}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, loadConfigCmd(), loadAuditCmd(), loadHorizonStatusCmd()}
 	if d.scanning && d.scanFn != nil {
 		cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, d.demoMode))
 	}
@@ -670,6 +723,13 @@ func loadHorizonPlansCmd() tea.Cmd {
 		defer cancel()
 		res, err := ops.ListHorizonPlans(ctx, "")
 		return horizonPlansMsg{result: res, err: err}
+	}
+}
+
+func loadRegistryCatalogCmd() tea.Cmd {
+	return func() tea.Msg {
+		plugins, err := registry.NewCatalogClient().Search("", "")
+		return registryCatalogMsg{plugins: plugins, err: err}
 	}
 }
 
@@ -959,8 +1019,13 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.WindowSizeMsg:
 		d.w, d.h = msg.Width, msg.Height
-		d.searchInput.Width = max(1, d.w-6)
+		d.searchInput.SetWidth(max(1, d.w-6))
 		d.ensureVisible()
+		return d, nil
+
+	case tea.BackgroundColorMsg:
+		d.isDark = msg.IsDark()
+		d.theme = theme.New(d.isDark, d.noColor, d.asciiMode)
 		return d, nil
 
 	case spinner.TickMsg:
@@ -1063,10 +1128,44 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return d, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		k := msg.String()
 		if k == "ctrl+c" {
 			return d, tea.Quit
+		}
+
+		// Egress & Transfer Calculator modal (Mode 5 [e])
+		if d.egressCalcOpen {
+			switch k {
+			case "esc":
+				d.egressCalcOpen = false
+				return d, nil
+			case "tab":
+				d.egressFocusField = (d.egressFocusField + 1) % 3
+				d.egressSrcInput.Blur()
+				d.egressDstInput.Blur()
+				d.egressGBInput.Blur()
+				switch d.egressFocusField {
+				case 0:
+					d.egressSrcInput.Focus()
+				case 1:
+					d.egressDstInput.Focus()
+				case 2:
+					d.egressGBInput.Focus()
+				}
+				return d, nil
+			default:
+				var cmd tea.Cmd
+				switch d.egressFocusField {
+				case 0:
+					d.egressSrcInput, cmd = d.egressSrcInput.Update(msg)
+				case 1:
+					d.egressDstInput, cmd = d.egressDstInput.Update(msg)
+				case 2:
+					d.egressGBInput, cmd = d.egressGBInput.Update(msg)
+				}
+				return d, cmd
+			}
 		}
 
 		// Command Palette toggle (: or Ctrl+P)
@@ -1128,32 +1227,19 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		// Global keys
+		// Global keys (case-insensitive for all single-letter commands)
+		if len(k) == 1 && k[0] >= 'A' && k[0] <= 'Z' {
+			k = strings.ToLower(k)
+		}
 		switch k {
-		case "1":
-			d.mode, d.cursor, d.subView, d.inspectorFocus = ModeOverview, 0, "", false
-		case "2":
-			d.enterResourcesMode(&cmds)
-		case "3":
-			d.mode, d.cursor, d.subView, d.inspectorFocus = ModeWaste, 0, "", false
-		case "4":
-			d.mode, d.cursor, d.subView, d.inspectorFocus = ModeCarbon, 0, "", false
-		case "5":
-			d.mode, d.cursor, d.subView, d.inspectorFocus = ModeTopology, 0, "", false
-		case "6":
-			d.mode, d.cursor, d.subView, d.inspectorFocus = ModeLedger, 0, "", false
-			cmds = append(cmds, loadAuditCmd(), loadHorizonPlansCmd())
-		case "7":
-			d.mode, d.cursor, d.subView, d.inspectorFocus = ModePlugins, 0, "", false
-			if !d.pluginLoaded {
-				d.pluginRows = ops.ListPlugins()
-				d.pluginLoaded = true
+		case "1", "2", "3", "4", "5", "6", "7":
+			d.switchToMode(int(k[0]-'0'), &cmds)
+		case "s":
+			if d.mode == ModeLedger {
+				return d.updateMode(msg, &cmds)
 			}
-		case "S":
-			if !d.horizonSyncing {
-				d.horizonSyncing = true
-				cmds = append(cmds, d.spinner.Tick, syncToHorizonCmd(d.graph, d.demoMode), d.setStatus("Syncing snapshot to Horizon..."))
-			}
+			d.cycleSort()
+			cmds = append(cmds, d.setStatus("Sort: "+d.SortMode))
 		case "]":
 			next := d.mode + 1
 			if next > ModePlugins {
@@ -1166,28 +1252,10 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				prev = ModePlugins
 			}
 			d.switchToMode(prev, &cmds)
-		case "tab":
-			if d.mode == ModeResources {
-				d.inspectorFocus = !d.inspectorFocus
-			} else {
-				next := d.mode + 1
-				if next > ModePlugins {
-					next = ModeOverview
-				}
-				d.switchToMode(next, &cmds)
-			}
-		case "shift+tab":
-			if d.mode == ModeResources {
-				d.inspectorFocus = !d.inspectorFocus
-			} else {
-				prev := d.mode - 1
-				if prev < ModeOverview {
-					prev = ModePlugins
-				}
-				d.switchToMode(prev, &cmds)
-			}
+		case "tab", "shift+tab":
+			d.inspectorFocus = !d.inspectorFocus
 		case "r":
-			if d.mode == ModePlugins {
+			if d.mode == ModePlugins || d.mode == ModeLedger {
 				return d.updateMode(msg, &cmds)
 			}
 			if d.scanFn != nil && !d.scanning {
@@ -1195,7 +1263,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				d.scanErr = ""
 				cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, d.demoMode), d.setStatus("Rescanning infrastructure..."))
 			}
-		case "D":
+		case "d", "m":
 			if d.scanFn != nil && !d.scanning {
 				d.scanning = true
 				d.scanErr = ""
@@ -1205,6 +1273,9 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					label = "Loading synthetic demo environment..."
 				}
 				cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, nextDemo), d.setStatus(label))
+			} else if d.scanFn == nil {
+				d.demoMode = !d.demoMode
+				cmds = append(cmds, d.setStatus("Toggled demo flag"))
 			}
 		case "/":
 			if d.mode == ModeOverview || d.mode == ModeResources {
@@ -1239,8 +1310,11 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return d, tea.Batch(cmds...)
 
-	case tea.MouseMsg:
-		return d.handleMouse(msg, &cmds)
+	case tea.MouseClickMsg:
+		return d.handleMouseClick(msg, &cmds)
+
+	case tea.MouseWheelMsg:
+		return d.handleMouseWheel(msg, &cmds)
 
 	case nodesLoadedMsg:
 		if len(msg.nodes) > 0 {
@@ -1323,23 +1397,43 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				d.pluginCursor = len(d.pluginRows) - 1
 			}
 		}
+
+	case registryCatalogMsg:
+		d.registryLoaded = true
+		if msg.err != nil {
+			d.registryErr = msg.err.Error()
+		} else {
+			d.registryErr = ""
+			d.registryPlugins = msg.plugins
+			if d.registryCursor >= len(d.registryPlugins) {
+				d.registryCursor = max(0, len(d.registryPlugins)-1)
+			}
+		}
 	}
 
 	return d, tea.Batch(cmds...)
 }
 
 func (d *Dashboard) switchToMode(mode int, cmds *[]tea.Cmd) {
+	if d.unseenTabs != nil {
+		d.unseenTabs[mode] = false
+	}
 	if mode == ModeResources {
 		d.enterResourcesMode(cmds)
 		return
 	}
 	d.mode, d.cursor, d.subView, d.inspectorFocus = mode, 0, "", false
-	if mode == ModePlugins && !d.pluginLoaded {
-		d.pluginRows = ops.ListPlugins()
-		d.pluginLoaded = true
+	if mode == ModePlugins {
+		if !d.pluginLoaded {
+			d.pluginRows = ops.ListPlugins()
+			d.pluginLoaded = true
+		}
+		if !d.registryLoaded {
+			*cmds = append(*cmds, loadRegistryCatalogCmd())
+		}
 	}
 	if mode == ModeLedger {
-		*cmds = append(*cmds, loadAuditCmd())
+		*cmds = append(*cmds, loadAuditCmd(), loadHorizonPlansCmd())
 	}
 }
 
@@ -1389,19 +1483,6 @@ var horizonTabs = []struct {
 	{ModeTopology, "5 Topology"},
 	{ModeLedger, "6 Plans"},
 	{ModePlugins, "7 Plugins"},
-}
-
-// modeAtTabX maps a mouse click X coordinate on row 1 to a dashboard mode.
-func (d Dashboard) modeAtTabX(x int) (int, bool) {
-	offset := 2
-	for _, tab := range horizonTabs {
-		width := lipgloss.Width(tab.label) + 2
-		if x >= offset && x < offset+width {
-			return tab.num, true
-		}
-		offset += width + 1
-	}
-	return 0, false
 }
 
 func (d *Dashboard) parseNodes(nodes []map[string]interface{}) {
@@ -1844,9 +1925,12 @@ func (d *Dashboard) saveLocalPlan() (string, error) {
 	return path, nil
 }
 
-// updateMode routes mode-specific key presses.
-func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.Cmd) {
+// updateMode routes mode-specific key presses (case-insensitive for single-letter commands).
+func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, tea.Cmd) {
 	k := msg.String()
+	if len(k) == 1 && k[0] >= 'A' && k[0] <= 'Z' {
+		k = strings.ToLower(k)
+	}
 	switch d.mode {
 	case ModeOverview:
 		if d.searchActive {
@@ -1893,6 +1977,8 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 			}
 		case "p":
 			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, d.wasteNodes()))
+		case "b":
+			d.triggerAutoDecide(cmds)
 		case "j", "down":
 			d.MoveCursorTree(1)
 		case "k", "up":
@@ -2065,6 +2151,8 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 			}
 		case "p":
 			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, d.wasteNodes()))
+		case "b":
+			d.triggerAutoDecide(cmds)
 		case "/":
 			d.searchActive = true
 			*cmds = append(*cmds, d.searchInput.Focus())
@@ -2081,7 +2169,7 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 		}
 
 	case ModeWaste:
-		waste := d.wasteNodes()
+		waste := d.filteredWasteNodes()
 		switch k {
 		case "j", "down":
 			if d.cursor < len(waste)-1 {
@@ -2098,7 +2186,9 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 		case "pgup", "ctrl+u":
 			d.cursor = max(0, d.cursor-10)
 		case "g":
+			d.wasteGroupMode = (d.wasteGroupMode + 1) % 3
 			d.cursor = 0
+			*cmds = append(*cmds, d.setStatus("Waste grouping: "+d.wasteGroupLabel()))
 		case "G":
 			if len(waste) > 0 {
 				d.cursor = len(waste) - 1
@@ -2118,6 +2208,8 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 				d.selected = waste[d.cursor]
 				d.subView = "chooseAction"
 			}
+		case "b":
+			d.triggerAutoDecide(cmds)
 		case "p":
 			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, waste))
 		case "e", "x":
@@ -2192,7 +2284,9 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 				*cmds = append(*cmds, d.setStatus("no measured connection selected"))
 			}
 		case "e":
-			d.subView = "egress"
+			d.egressCalcOpen = true
+			d.egressFocusField = 0
+			d.egressSrcInput.Focus()
 		}
 
 	case ModeLedger:
@@ -2216,45 +2310,70 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 			return d.horizonPlans[0].ID
 		}
 		switch k {
-		case "H":
-			if len(d.horizonPlans) > 0 {
-				d.horizonFocus = !d.horizonFocus
-				if d.horizonFocus {
-					*cmds = append(*cmds, d.setStatus("Focus: Horizon signed plans ([R] dry-run · [X] apply)"))
-				} else {
-					*cmds = append(*cmds, d.setStatus("Focus: local staged plan"))
-				}
-			}
+		case "h":
+			d.ledgerSection = (d.ledgerSection + 1) % 3
+			d.horizonFocus = d.ledgerSection == 1
+			d.inspectorFocus = false
+			secNames := []string{"Local Staged [A]", "Horizon Handoffs [B]", "Audit Ledger [C]"}
+			*cmds = append(*cmds, d.setStatus("Section: "+secNames[d.ledgerSection]))
 		case "j", "down":
-			if focusHorizon {
+			switch d.ledgerSection {
+			case 1:
 				if d.horizonCursor < len(d.horizonPlans)-1 {
 					d.horizonCursor++
 				}
-			} else if planCount > 0 && d.planCursor < planCount-1 {
-				d.planCursor++
+			case 2:
+				if d.cursor < len(d.sauLog)-1 {
+					d.cursor++
+				}
+			default:
+				if planCount > 0 && d.planCursor < planCount-1 {
+					d.planCursor++
+				}
 			}
 		case "k", "up":
-			if focusHorizon {
+			switch d.ledgerSection {
+			case 1:
 				if d.horizonCursor > 0 {
 					d.horizonCursor--
 				}
-			} else if d.planCursor > 0 {
-				d.planCursor--
+			case 2:
+				if d.cursor > 0 {
+					d.cursor--
+				}
+			default:
+				if d.planCursor > 0 {
+					d.planCursor--
+				}
 			}
 		case "g":
-			if focusHorizon {
+			switch d.ledgerSection {
+			case 1:
 				d.horizonCursor = 0
-			} else {
+			case 2:
+				d.cursor = 0
+			default:
 				d.planCursor = 0
 			}
 		case "G":
-			if focusHorizon {
-				d.horizonCursor = len(d.horizonPlans) - 1
-			} else if planCount > 0 {
-				d.planCursor = planCount - 1
+			switch d.ledgerSection {
+			case 1:
+				if len(d.horizonPlans) > 0 {
+					d.horizonCursor = len(d.horizonPlans) - 1
+				}
+			case 2:
+				if len(d.sauLog) > 0 {
+					d.cursor = len(d.sauLog) - 1
+				}
+			default:
+				if planCount > 0 {
+					d.planCursor = planCount - 1
+				}
 			}
 		case "p":
 			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, d.wasteNodes()))
+		case "b":
+			d.triggerAutoDecide(cmds)
 		case "w":
 			if path, err := d.saveLocalPlan(); err != nil {
 				*cmds = append(*cmds, d.setStatus("Save plan failed: "+err.Error()))
@@ -2285,19 +2404,39 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 				state = "Enforcing"
 			}
 			*cmds = append(*cmds, d.setStatus("S.A.U. policy mode: "+state))
-		case "h":
-			d.subView = "history"
+		case "s":
+			if !d.horizonSyncing {
+				d.horizonSyncing = true
+				*cmds = append(*cmds, d.spinner.Tick, syncToHorizonCmd(d.graph, d.demoMode), d.setStatus("Syncing snapshot to Horizon..."))
+			}
 		case "f":
 			*cmds = append(*cmds, loadHorizonPlansCmd(), d.setStatus("Refreshing Horizon signed plans..."))
-		case "R":
-			if targetID := selectedHorizonID(); targetID == "" {
-				*cmds = append(*cmds, d.setStatus("No Horizon signed plan available — press [f] to refresh"))
+		case "r":
+			if d.ledgerSection == 0 && planCount > 0 {
+				if path, err := d.saveLocalPlan(); err != nil {
+					*cmds = append(*cmds, d.setStatus("Dry-run save failed: "+err.Error()))
+				} else {
+					d.actionDraftPath = path
+					d.actionDraftBusy = true
+					d.subView = "actionReview"
+					*cmds = append(*cmds, reviewActionCmd(path, true), d.setStatus("Running local S.A.U. dry-run preflight..."))
+				}
+			} else if targetID := selectedHorizonID(); targetID == "" {
+				*cmds = append(*cmds, d.setStatus("No plan available — press [p] to compile local plan or [f] to fetch Horizon"))
 			} else {
 				*cmds = append(*cmds, reviewHorizonPlanCmd(targetID, true))
 			}
-		case "X":
-			if targetID := selectedHorizonID(); targetID == "" {
-				*cmds = append(*cmds, d.setStatus("No Horizon signed plan available — press [f] to refresh"))
+		case "x":
+			if d.ledgerSection == 0 && planCount > 0 {
+				act := d.localPlan.Actions[clampInt(d.planCursor, 0, planCount-1)]
+				d.selected = &NodeRow{ID: act.CRN, Name: act.CRN, Rtype: act.ResourceType, Cost: act.EstCostSavingsUSD}
+				a := Action{ID: act.Action, Label: strings.ToUpper(act.Action), Dangerous: true}
+				d.pendingAction = &a
+				d.sauConfirmInput.SetValue("")
+				d.sauConfirmInput.Focus()
+				d.subView = "confirmAction"
+			} else if targetID := selectedHorizonID(); targetID == "" {
+				*cmds = append(*cmds, d.setStatus("No plan available — press [p] to compile local plan or [f] to fetch Horizon"))
 			} else {
 				*cmds = append(*cmds, reviewHorizonPlanCmd(targetID, false))
 			}
@@ -2334,16 +2473,35 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 		}
 
 		switch k {
+		case "h":
+			d.pluginSection = (d.pluginSection + 1) % 2
+			if d.pluginSection == 1 && !d.registryLoaded {
+				*cmds = append(*cmds, loadRegistryCatalogCmd())
+			}
 		case "j", "down":
-			if d.pluginCursor < len(d.pluginRows)-1 {
+			if d.pluginSection == 1 {
+				if d.registryCursor < len(d.registryPlugins)-1 {
+					d.registryCursor++
+				}
+			} else if d.pluginCursor < len(d.pluginRows)-1 {
 				d.pluginCursor++
 			}
 			d.pluginConfirmUninstall = false
 		case "k", "up":
-			if d.pluginCursor > 0 {
+			if d.pluginSection == 1 {
+				if d.registryCursor > 0 {
+					d.registryCursor--
+				}
+			} else if d.pluginCursor > 0 {
 				d.pluginCursor--
 			}
 			d.pluginConfirmUninstall = false
+		case "enter":
+			if d.pluginSection == 1 && len(d.registryPlugins) > 0 && !d.pluginBusy {
+				p := d.registryPlugins[clampInt(d.registryCursor, 0, len(d.registryPlugins)-1)]
+				d.pluginBusy = true
+				*cmds = append(*cmds, d.setStatus("installing "+p.Name+" from registry..."), pluginInstallCmd(p.Name))
+			}
 		case "esc":
 			d.pluginConfirmUninstall = false
 		case "i":
@@ -2385,18 +2543,20 @@ func (d Dashboard) updateMode(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.C
 			d.pluginConfirmUninstall = false
 			d.pluginBusy = true
 			*cmds = append(*cmds, d.setStatus("uninstalling "+name+"..."), pluginUninstallCmd(name))
-		case "R", "r":
+		case "l":
+			d.pluginLogsOpen = !d.pluginLogsOpen
+		case "r":
 			d.pluginRows = ops.ListPlugins()
 			d.pluginLoaded = true
 			d.pluginConfirmUninstall = false
-			*cmds = append(*cmds, d.setStatus("reloaded installed plugins"))
+			*cmds = append(*cmds, loadRegistryCatalogCmd(), d.setStatus("reloaded plugins & live registry"))
 		}
 	}
 	return d, tea.Batch(*cmds...)
 }
 
 // updateSubView routes key presses inside sub-views.
-func (d Dashboard) updateSubView(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, tea.Cmd) {
+func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, tea.Cmd) {
 	switch d.subView {
 	case "chooseAction":
 		switch msg.String() {
@@ -2412,31 +2572,65 @@ func (d Dashboard) updateSubView(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, te
 
 	case "confirmAction":
 		switch msg.String() {
-		case "esc", "n":
+		case "esc":
 			d.pendingAction = nil
+			d.sauConfirmInput.SetValue("")
+			d.sauConfirmInput.Blur()
 			d.subView = ""
 		case "enter":
-			if d.pendingAction != nil && d.selected != nil {
+			val := strings.TrimSpace(d.sauConfirmInput.Value())
+			if d.planHasDelete() && !strings.EqualFold(val, "yes") && !strings.EqualFold(val, "y") {
+				*cmds = append(*cmds, d.setStatus(`Type "yes" and press Enter to execute`))
+				break
+			}
+			d.sauConfirmInput.SetValue("")
+			d.sauConfirmInput.Blur()
+			if d.pendingAction != nil && d.pendingAction.ID == "auto" && d.localPlan != nil {
+				if path, err := d.saveLocalPlan(); err != nil {
+					*cmds = append(*cmds, d.setStatus("Save batch plan failed: "+err.Error()))
+					d.subView = ""
+				} else {
+					d.actionDraftPath = path
+					d.actionDraftBusy = true
+					d.subView = "actionReview"
+					*cmds = append(*cmds, reviewActionCmd(path, false), d.setStatus("Executing autonomous S.A.U. batch plan..."))
+				}
+			} else if d.pendingAction != nil && d.selected != nil {
 				d.actionDraftBusy = true
 				d.subView = "actionReview"
 				*cmds = append(*cmds, prepareActionCmd(d.selected, d.pendingAction.ID))
+			}
+		default:
+			if d.planHasDelete() {
+				var cmd tea.Cmd
+				d.sauConfirmInput, cmd = d.sauConfirmInput.Update(msg)
+				*cmds = append(*cmds, cmd)
 			}
 		}
 	case "actionReview":
 		if d.actionDraftBusy {
 			break
 		}
-		switch msg.String() {
+		switch strings.ToLower(msg.String()) {
 		case "esc":
 			d.pendingAction = nil
 			d.subView = ""
 		case "v", "e":
 			if d.actionDraftPath != "" && d.actionDraftError == "" {
 				d.actionDraftBusy = true
-				*cmds = append(*cmds, reviewActionCmd(d.actionDraftPath, msg.String() == "v"))
+				*cmds = append(*cmds, reviewActionCmd(d.actionDraftPath, strings.ToLower(msg.String()) == "v"))
 			}
 		}
-	case "egress", "connDetail", "revert", "history", "quarantine", "costOverride":
+	case "connDetail":
+		switch strings.ToLower(msg.String()) {
+		case "esc":
+			d.subView = ""
+		case "e":
+			d.egressCalcOpen = true
+			d.egressFocusField = 0
+			d.egressSrcInput.Focus()
+		}
+	case "egress", "revert", "history", "quarantine", "costOverride":
 		if msg.String() == "esc" {
 			d.subView = ""
 		}
@@ -2444,103 +2638,86 @@ func (d Dashboard) updateSubView(msg tea.KeyMsg, cmds *[]tea.Cmd) (tea.Model, te
 	return d, tea.Batch(*cmds...)
 }
 
-// ── View ──────────────────────────────────────────────────────────────────────
-
-func (d Dashboard) View() string {
-	if d.w == 0 {
-		return "Loading..."
+// triggerAutoDecide builds a full safe remediation plan from all unblocked waste
+// findings and opens the Autonomous S.A.U. batch confirmation modal.
+func (d *Dashboard) triggerAutoDecide(cmds *[]tea.Cmd) {
+	waste := d.wasteNodes()
+	var actions []remediation.Action
+	for _, n := range waste {
+		if strings.EqualFold(n.Verdict, "BLOCK") {
+			continue
+		}
+		act := strings.ToLower(d.wasteActionLabel(n))
+		actions = append(actions, remediation.Action{
+			CRN:               n.ID,
+			ResourceType:      n.Rtype,
+			Action:            act,
+			EstCostSavingsUSD: n.Cost,
+			Reason:            nonEmptyOr(n.Engine, "s.a.u."),
+		})
 	}
-
-	chromeH := 3
-	if d.w < 100 {
-		chromeH = 2
+	if len(actions) == 0 {
+		*cmds = append(*cmds, d.setStatus("No unblocked waste findings available for autonomous execution"))
+		return
 	}
-	statusH := 1
-	mainH := d.h - chromeH - statusH
-	if mainH < 1 {
-		mainH = 1
+	planID := fmt.Sprintf("auto-%s", time.Now().UTC().Format("150405"))
+	if d.localPlan != nil && d.localPlan.PlanID != "" {
+		planID = d.localPlan.PlanID
 	}
-
-	chrome := d.renderChrome()
-	main := d.renderMain(mainH)
-	status := d.renderStatus()
-
-	baseView := fitFrame(lipgloss.JoinVertical(lipgloss.Left, chrome, fitFrame(main, d.w, mainH), status), d.w, d.h)
-
-	if d.paletteOpen {
-		modal := d.renderCommandPalette()
-		baseView = fitFrame(lipgloss.Place(d.w, d.h, lipgloss.Center, lipgloss.Center, modal), d.w, d.h)
-	} else if d.helpOpen {
-		modal := d.renderHelpModal()
-		baseView = fitFrame(lipgloss.Place(d.w, d.h, lipgloss.Center, lipgloss.Center, modal), d.w, d.h)
-	} else if d.supportOpen {
-		modal := d.renderSupportModal()
-		baseView = fitFrame(lipgloss.Place(d.w, d.h, lipgloss.Center, lipgloss.Center, modal), d.w, d.h)
+	d.localPlan = &remediation.Plan{
+		PlanID:    planID,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedBy: "cloudslash-sau-auto",
+		Actions:   actions,
 	}
-
-	return baseView
+	d.mode = ModeLedger
+	d.ledgerSection = 0
+	d.horizonFocus = false
+	d.pendingAction = &Action{ID: "auto", Label: "AUTONOMOUS S.A.U. BATCH", Dangerous: d.planHasDelete()}
+	d.sauConfirmInput.SetValue("")
+	d.sauConfirmInput.Focus()
+	d.subView = "confirmAction"
+	*cmds = append(*cmds, d.setStatus(fmt.Sprintf("CloudSlash selected %d safe actions (-%s/mo)", len(actions), theme.FormatCurrency(d.localPlanSavings()))))
 }
 
-// renderChrome renders the top navigation bar.
-func (d Dashboard) renderChrome() string {
-	modeTag := ""
-	if d.demoMode {
-		modeTag = " " + StyleDemoBadge.Render("DEMO")
+// ── View ──────────────────────────────────────────────────────────────────────
+
+func (d Dashboard) modeTitle() string {
+	switch d.mode {
+	case ModeOverview:
+		return "Overview"
+	case ModeResources:
+		return "Resources"
+	case ModeWaste:
+		return "Waste & Sprawl"
+	case ModeCarbon:
+		return "Carbon (SCI)"
+	case ModeTopology:
+		return "Topology"
+	case ModeLedger:
+		return "Plans & Audit Ledger"
+	case ModePlugins:
+		return "Plugin Manager"
+	default:
+		return "Dashboard"
 	}
+}
+
+func (d Dashboard) View() tea.View {
+	v := tea.NewView(d.renderCompositedFrame())
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	v.ReportFocus = true
+	v.WindowTitle = fmt.Sprintf("CloudSlash — %s", d.modeTitle())
 	if d.scanning {
-		modeTag += " " + StyleSage.Render(d.spinner.View()+" Scanning...")
+		v.ProgressBar = tea.NewProgressBar(tea.ProgressBarIndeterminate, 0)
 	}
-
-	if d.w < 100 {
-		lbl := "1 Overview"
-		for _, tab := range horizonTabs {
-			if tab.num == d.mode {
-				lbl = tab.label
-				break
-			}
-		}
-		brand := StyleIndigo.Render("◆ CLOUDSLASH") + " " + StyleTabActive.Render(lbl) + modeTag
-		sep := StyleCaption.Render(strings.Repeat("─", max(0, d.w)))
-		return fitLine(brand, d.w) + "\n" + sep
-	}
-
-	brand := "  " + StyleIndigo.Render("◆ CLOUDSLASH") + " " +
-		StyleBoldWhite.Render("HORIZON") + " " +
-		StyleCaption.Render("· devilabs") + modeTag
-
-	statusDot := StyleCaption.Render("○ local")
-	if d.horizonLoggedIn {
-		statusDot = StyleSage.Render("● horizon")
-	}
-	if d.horizonSyncing {
-		statusDot = StyleSlateBlue.Render(d.spinner.View() + " syncing")
-	} else if d.scanning {
-		statusDot = StyleOchre.Render(d.spinner.View() + " scanning")
-	}
-	timeStr := StyleCaption.Render(time.Now().Format("15:04:05"))
-	rightHeader := statusDot + "  " + timeStr + "  "
-
-	padW := max(2, d.w-lipgloss.Width(brand)-lipgloss.Width(rightHeader))
-	topLine := brand + strings.Repeat(" ", padW) + rightHeader
-
-	tabs := make([]string, 0, len(horizonTabs))
-	for _, tab := range horizonTabs {
-		if d.mode == tab.num {
-			tabs = append(tabs, StyleTabActive.Render(tab.label))
-		} else {
-			tabs = append(tabs, StyleTabInactive.Render(tab.label))
-		}
-	}
-
-	tabLine := strings.Join(tabs, " ")
-	sep := lipgloss.NewStyle().Foreground(ColorDivider).Render(strings.Repeat("─", max(0, d.w)))
-
-	return fitLine(topLine, d.w) + "\n" + fitLine("  "+tabLine, d.w) + "\n" + sep
+	return v
 }
 
 // renderMain dispatches to the current mode renderer.
 func (d Dashboard) renderMain(h int) string {
-	if d.subView != "" {
+	if d.subView == "egress" || d.subView == "revert" || d.subView == "history" || d.subView == "quarantine" || d.subView == "costOverride" {
 		return d.renderSubView(h)
 	}
 	if d.scanning && d.total == 0 {
@@ -2589,152 +2766,6 @@ func (d Dashboard) renderScanningState(h int) string {
 	}
 	rendered := box.Render(strings.Join(content, "\n"))
 	return fitFrame(lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, rendered), d.w, h)
-}
-
-// renderStatus renders the bottom status strip.
-func (d Dashboard) renderStatus() string {
-	if d.statusMsg != "" {
-		return StyleStatusBar.Width(d.w).Render(fitLine("  "+StyleSage.Render("● ")+StyleBoldWhite.Render(d.statusMsg), d.w))
-	}
-	pairs := [][2]string{
-		{"1-7/Tab", "tabs"},
-		{"j/k", "nav"},
-		{":", "commands"},
-		{"/", "filter"},
-		{"s", "sort"},
-		{"?", "help"},
-	}
-	switch d.mode {
-	case ModeResources:
-		focus := "list"
-		if d.inspectorFocus {
-			focus = "inspector"
-		}
-		pairs = [][2]string{
-			{"Tab", "focus:" + focus},
-			{"j/k", "nav"},
-			{"a", "action"},
-			{"p", "plan"},
-			{"/", "filter"},
-			{"?", "help"},
-		}
-	case ModeWaste:
-		pairs = [][2]string{
-			{"j/k", "nav"},
-			{"Enter", "inspect"},
-			{"/", "filter"},
-			{"a", "action"},
-			{"p", "plan"},
-			{"x", "CSV"},
-			{"?", "help"},
-		}
-	case ModeCarbon:
-		pairs = [][2]string{
-			{"j/k", "nav"},
-			{"Enter", "inspect"},
-			{"x", "CSV"},
-			{"?", "help"},
-		}
-	case ModeTopology:
-		pairs = [][2]string{
-			{"j/k", "nav"},
-			{"Enter", "detail"},
-			{"e", "transfer"},
-			{"?", "help"},
-		}
-	case ModeLedger:
-		pairs = [][2]string{
-			{"j/k", "nav"},
-			{"Enter", "draft"},
-			{"p", "plan"},
-			{"w", "save"},
-			{"S", "sync"},
-			{"f", "plans"},
-			{"?", "help"},
-		}
-	case ModePlugins:
-		pairs = [][2]string{
-			{"j/k", "nav"},
-			{"i", "install"},
-			{"o", "outdated"},
-			{"u/U", "update"},
-			{"x", "remove"},
-			{"r", "reload"},
-		}
-	}
-	countBadge := lipgloss.NewStyle().
-		Foreground(ColorTextPrimary).
-		Background(ColorIndigoBg).
-		Bold(true).
-		Padding(0, 1).
-		Render(fmt.Sprintf("%d resources", d.total))
-	left := " " + countBadge + "  " + formatKeyHints(pairs)
-	right := formatKeyHints([][2]string{{"q", "quit"}}) + "  "
-	padW := d.w - lipgloss.Width(left) - lipgloss.Width(right)
-	if padW < 1 {
-		padW = 1
-	}
-	return StyleStatusBar.Width(d.w).Render(fitLine(left+strings.Repeat(" ", padW)+right, d.w))
-}
-
-func (d Dashboard) renderHelpModal() string {
-	content := []string{
-		StyleTitle.Render("CloudSlash Horizon · Keyboard Navigation"),
-		StyleCaption.Render(strings.Repeat("─", 62)),
-		"",
-		StyleSage.Render("TABS & FOCUS"),
-		"  1 - 7, [ / ] Switch across 7 Horizon intelligence tabs",
-		"  Tab          Toggle focus (Resources) or cycle tabs",
-		"  Esc          Back / unfocus / clear search filter",
-		"",
-		StyleSage.Render("NAVIGATION & INSPECTION"),
-		"  j / k, ↑/↓   Scroll rows (PgUp/PgDn, g/G top/bottom)",
-		"  Enter        Expand group or inspect selected resource",
-		"  /            Live filter by ID, name, service, or provider",
-		"  s / c / n / t Cycle or pick sort (cost, name, type)",
-		"",
-		StyleSage.Render("ACTIONS, PLANS & HORIZON SAAS"),
-		"  a            Prepare local remediation draft (stop/start/delete)",
-		"  p / w        Build local remediation plan / write plan JSON",
-		"  S            Sync latest canonical snapshot to Horizon SaaS",
-		"  f / R        Fetch Horizon signed plans / dry-run pending plan",
-		"  x            Export visible resources to CSV",
-		"  r / D        Rescan infrastructure / toggle Demo mode",
-		"  u            Creator provenance & project links",
-		"  q, Ctrl+C    Quit CloudSlash Horizon",
-		"",
-		StyleCaption.Render("Press [Esc] or [?] to close this sheet"),
-	}
-	inner := strings.Join(content, "\n")
-	return StyleModal.Width(66).Render(inner)
-}
-
-func (d Dashboard) renderSupportModal() string {
-	cat := []string{
-		"       /\\_/\\",
-		"      ( o.o )    CloudSlash Horizon",
-		"       > ^ <     Created by DrSkyle · devilabs",
-	}
-	content := []string{
-		StyleBoldWhite.Render(strings.Join(cat, "\n")),
-		"",
-		StyleCaption.Render(strings.Repeat("─", 60)),
-		"",
-		StyleSubtitle.Render("Autonomous multi-vector infrastructure intelligence"),
-		StyleSubtitle.Render("for FinOps, GreenOps (SCI), and Sovereign Architecture."),
-		"",
-		"  Author        : DrSkyle",
-		"  Organization  : devilabs (wearedevilabs)",
-		"  GitHub        : https://github.com/DrSkyle/cloudslash",
-		"  Platform      : https://cloudslash.dev",
-		"  License       : AGPLv3 (CLI & TUI) · Apache 2.0 (SDK)",
-		"",
-		StyleSage.Render("Star us on GitHub to support sovereign cloud tools!"),
-		"",
-		StyleCaption.Render("Press [Esc] or [u] to return"),
-	}
-	inner := strings.Join(content, "\n")
-	return StyleModal.Width(64).Render(inner)
 }
 
 // UpdateCostDiff updates the cost diff display based on new scan results.

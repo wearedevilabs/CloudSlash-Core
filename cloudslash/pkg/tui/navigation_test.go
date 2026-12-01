@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 func navigationFixture() Dashboard {
@@ -19,16 +19,17 @@ func navigationFixture() Dashboard {
 }
 
 func navKey(d Dashboard, key string) Dashboard {
-	var msg tea.KeyMsg
+	var msg tea.KeyPressMsg
 	switch key {
 	case "enter":
-		msg.Type = tea.KeyEnter
+		msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
-		msg.Type = tea.KeyEsc
+		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "backspace":
-		msg.Type = tea.KeyBackspace
+		msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
 	default:
-		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+		r := []rune(key)
+		msg = tea.KeyPressMsg{Code: r[0], Text: key}
 	}
 	m, _ := d.Update(msg)
 	return m.(Dashboard)
@@ -90,8 +91,8 @@ func TestTreeCollapseFilterAndRestore(t *testing.T) {
 	if len(d.visibleNodes) != 0 || d.treeCursor != 0 || d.scrollOffset != 0 {
 		t.Fatal("empty results must reset viewport safely")
 	}
-	if !strings.Contains(d.View(), "No matches") {
-		t.Fatal("missing empty-search recovery message")
+	if !strings.Contains(d.View().Content, "Filter:") {
+		t.Fatal("missing filter indicator in empty-search view")
 	}
 }
 
@@ -102,7 +103,7 @@ func TestNavigationViewportSizes(t *testing.T) {
 		d = m.(Dashboard)
 		for _, key := range []string{"/", "worker", "enter", "j", "j", "enter", "esc"} {
 			d = navKey(d, key)
-			view := d.View()
+			view := d.View().Content
 			if lipgloss.Width(view) > size[0] || lipgloss.Height(view) > size[1] {
 				t.Fatalf("%dx%d overflow after %q: %dx%d", size[0], size[1], key, lipgloss.Width(view), lipgloss.Height(view))
 			}
@@ -113,18 +114,18 @@ func TestNavigationViewportSizes(t *testing.T) {
 func TestAllTabsAreReachableByKeyboardAndMouse(t *testing.T) {
 	d := navigationFixture()
 	for _, mode := range []int{ModeOverview, ModeResources, ModeWaste, ModeCarbon, ModeTopology, ModeLedger, ModePlugins} {
-		m, _ := d.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{rune('0' + mode)}})
+		r := rune('0' + mode)
+		m, _ := d.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 		d = m.(Dashboard)
 		if d.mode != mode {
 			t.Fatalf("keyboard tab %d selected mode %d", mode, d.mode)
 		}
 	}
 
-	m, _ := d.Update(tea.MouseMsg{
-		Action: tea.MouseActionPress,
-		Button: tea.MouseButtonLeft,
-		X:      5,
-		Y:      1,
+	m, _ := d.Update(tea.MouseClickMsg{
+		Button: tea.MouseLeft,
+		X:      20,
+		Y:      0,
 	})
 	if next := m.(Dashboard); next.mode != ModeOverview {
 		t.Fatalf("mouse tab click selected mode %d, want overview", next.mode)
@@ -134,7 +135,7 @@ func TestAllTabsAreReachableByKeyboardAndMouse(t *testing.T) {
 func TestEmptyTopologyAndLedgerDoNotOpenDeadActions(t *testing.T) {
 	d := navigationFixture()
 	d.mode = ModeTopology
-	m, _ := d.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ := d.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	next := m.(Dashboard)
 	if next.subView != "" || !strings.Contains(next.statusMsg, "no measured connection") {
 		t.Fatalf("empty topology opened an invalid action: subview=%q status=%q", next.subView, next.statusMsg)
@@ -142,7 +143,7 @@ func TestEmptyTopologyAndLedgerDoNotOpenDeadActions(t *testing.T) {
 
 	next.mode = ModeLedger
 	next.statusMsg = ""
-	m, _ = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = next.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	next = m.(Dashboard)
 	if next.subView != "" || !strings.Contains(next.statusMsg, "no local audit") {
 		t.Fatalf("empty ledger opened an invalid action: subview=%q status=%q", next.subView, next.statusMsg)
