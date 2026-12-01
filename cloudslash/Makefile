@@ -1,6 +1,6 @@
 GO ?= go
 
-.PHONY: build proto clean build-core build-worker build-author build-plugins test lint
+.PHONY: build proto clean build-core build-worker build-author build-plugins test lint release
 
 # Protobuf generation
 proto:
@@ -46,6 +46,11 @@ test:
 lint:
 	golangci-lint run
 
+# Cross-compile, publish GitHub Release, and update DrSkyle/homebrew-tap
+# Usage: make release VERSION=v2.3.0
+release:
+	./scripts/release.sh $(VERSION)
+
 # Clean up binaries
 clean:
-	rm -rf bin/
+	rm -rf bin/ dist/

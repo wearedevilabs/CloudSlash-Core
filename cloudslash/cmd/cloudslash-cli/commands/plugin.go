@@ -358,7 +358,14 @@ func runPluginDev(cmd *cobra.Command, args []string) error {
 	}
 	binName := fmt.Sprintf("cloudslash-plugin-%s", mf.Name)
 	fmt.Println(pubTitle.Render("CLOUDSLASH PLUGIN DEV"))
-	fmt.Printf("  Building %s (%s)...\n", binName, mf.Name)
+	fmt.Printf("  Syncing dependencies & building %s (%s)...\n", binName, mf.Name)
+
+	tidyCmd := exec.CommandContext(cmd.Context(), "go", "mod", "tidy")
+	tidyCmd.Stdout = os.Stdout
+	tidyCmd.Stderr = os.Stderr
+	if err := tidyCmd.Run(); err != nil {
+		return fmt.Errorf("go mod tidy failed: %w", err)
+	}
 
 	buildCmd := exec.CommandContext(cmd.Context(), "go", "build", "-o", binName, ".")
 	buildCmd.Stdout = os.Stdout

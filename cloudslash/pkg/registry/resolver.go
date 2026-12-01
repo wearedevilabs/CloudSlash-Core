@@ -36,6 +36,17 @@ type Resolver struct {
 
 // NewResolver creates a resolver by checking CWD then home directory.
 func NewResolver() (*Resolver, error) {
+	if envDir := strings.TrimSpace(os.Getenv("CLOUDSLASH_HOME")); envDir != "" {
+		if err := os.MkdirAll(envDir, 0o755); err != nil {
+			return nil, fmt.Errorf("registry: cannot create %s: %w", envDir, err)
+		}
+		return &Resolver{
+			baseDir:     envDir,
+			githubToken: os.Getenv("GITHUB_TOKEN"),
+			httpClient:  &http.Client{},
+		}, nil
+	}
+
 	// Check for project-local .cloudslash/ first.
 	cwd, err := os.Getwd()
 	if err == nil {
