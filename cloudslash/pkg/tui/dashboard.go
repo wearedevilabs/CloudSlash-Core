@@ -85,6 +85,14 @@ type auditLoadedMsg struct {
 	entries []sauItem
 }
 
+type pluginsLoadedMsg struct {
+	rows []PluginRow
+}
+
+func isNoPluginsErr(errStr string) bool {
+	return strings.Contains(strings.ToLower(errStr), "no provider plugins")
+}
+
 type statusClearMsg struct {
 	seq int
 }
@@ -677,11 +685,17 @@ func nodeToMap(n *graph.Node) map[string]interface{} {
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 func (d Dashboard) Init() tea.Cmd {
-	cmds := []tea.Cmd{tea.RequestBackgroundColor, loadConfigCmd(), loadAuditCmd(), loadHorizonStatusCmd()}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, loadConfigCmd(), loadAuditCmd(), loadHorizonStatusCmd(), loadPluginsCmd()}
 	if d.scanning && d.scanFn != nil {
 		cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, d.demoMode))
 	}
 	return tea.Batch(cmds...)
+}
+
+func loadPluginsCmd() tea.Cmd {
+	return func() tea.Msg {
+		return pluginsLoadedMsg{rows: ops.ListPlugins()}
+	}
 }
 
 // ── Commands ──────────────────────────────────────────────────────────────────
@@ -1100,7 +1114,12 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		d.demoMode = msg.demo
 		if msg.err != nil {
 			d.scanErr = msg.err.Error()
-			if msg.graph != nil {
+			if isNoPluginsErr(d.scanErr) {
+				if msg.graph != nil {
+					d.loadGraph(msg.graph)
+				}
+				cmds = append(cmds, d.setStatus("No active plugins — press [7] to install plugins or [D] for Demo Sandbox"))
+			} else if msg.graph != nil {
 				d.loadGraph(msg.graph)
 				cmds = append(cmds, d.setStatus("Partial scan: "+msg.err.Error()))
 			} else {
@@ -1117,6 +1136,14 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		cmds = append(cmds, loadAuditCmd())
 		return d, tea.Batch(cmds...)
+
+	case pluginsLoadedMsg:
+		d.pluginRows = msg.rows
+		d.pluginLoaded = true
+		if len(d.pluginRows) == 0 && d.mode != ModePlugins {
+			d.pluginSection = 1
+		}
+		return d, nil
 
 	case auditLoadedMsg:
 		d.sauLog = msg.entries
@@ -1430,6 +1457,11 @@ func (d *Dashboard) switchToMode(mode int, cmds *[]tea.Cmd) {
 		if !d.pluginLoaded {
 			d.pluginRows = ops.ListPlugins()
 			d.pluginLoaded = true
+			if len(d.pluginRows) == 0 {
+				d.pluginSection = 1
+			}
+		} else if len(d.pluginRows) == 0 {
+			d.pluginSection = 1
 		}
 		if !d.registryLoaded {
 			*cmds = append(*cmds, loadRegistryCatalogCmd())

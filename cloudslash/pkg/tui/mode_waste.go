@@ -91,6 +91,9 @@ func (d Dashboard) renderMode3(h int) string {
 	if h < 1 {
 		return ""
 	}
+	if len(d.display) == 0 {
+		return d.renderZeroState(h)
+	}
 	th := d.activeTheme()
 	g := th.Glyphs
 

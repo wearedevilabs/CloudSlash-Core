@@ -162,20 +162,89 @@ func (d Dashboard) renderZeroState(h int) string {
 	th := d.activeTheme()
 	g := th.Glyphs
 
-	var headline, guidance string
 	switch {
 	case d.scanning:
-		headline = th.Style(th.BgCanvas).Foreground(th.StatusInfo).Bold(true).Render(d.spinner.View() + " Scanning cloud infrastructure...")
-		guidance = th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Discovering configured cloud, cluster, and plugin nodes into BadgerDB.")
+		headline := th.Style(th.BgCanvas).Foreground(th.StatusInfo).Bold(true).Render(d.spinner.View() + " Scanning cloud infrastructure...")
+		guidance := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Discovering configured cloud, cluster, and plugin nodes into BadgerDB.")
+		card := lipgloss.JoinVertical(lipgloss.Center, headline, guidance)
+		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, card,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
+
+	case isNoPluginsErr(d.scanErr):
+		return d.renderNoPluginsCard(h)
+
 	case d.scanErr != "":
-		headline = th.Style(th.BgCanvas).Foreground(th.StatusBlock).Bold(true).Render(g.Block + " Scan failed: " + theme.Sanitize(d.scanErr))
-		guidance = th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [r] to retry, [D] for demo snapshot, or [7] to inspect plugins.")
+		headline := th.Style(th.BgCanvas).Foreground(th.StatusBlock).Bold(true).Render(g.Block + " Scan failed: " + theme.Sanitize(d.scanErr))
+		guidance := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [r] to retry, [D] for Demo Sandbox, or [7] to inspect plugins.")
+		card := lipgloss.JoinVertical(lipgloss.Center, headline, guidance)
+		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, card,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
+
 	default:
-		headline = th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline + " No infrastructure snapshot loaded")
-		guidance = th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Press [r] to run a read-only scan, [D] for demo mode, or [7] to install plugins.")
+		headline := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline + " No infrastructure snapshot loaded")
+		guidance := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Press [7] to install plugins, [D] for Demo Sandbox, or [r] to run a read-only scan.")
+		card := lipgloss.JoinVertical(lipgloss.Center, headline, guidance)
+		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, card,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
+	}
+}
+
+func (d Dashboard) renderNoPluginsCard(h int) string {
+	th := d.activeTheme()
+	g := th.Glyphs
+
+	keyStyle := th.Style(th.BgSurface).Foreground(th.AccentPrimary).Bold(true)
+	descStyle := th.Style(th.BgSurface).Foreground(th.TextPrimary)
+	mutedStyle := th.Style(th.BgSurface).Foreground(th.TextMuted)
+	subStyle := th.Style(th.BgSurface).Foreground(th.TextSecondary)
+
+	var lines []string
+	if d.pluginLoaded && len(d.pluginRows) > 0 {
+		lines = append(lines,
+			th.Style(th.BgSurface).Foreground(th.StatusInfo).Bold(true).Render(g.Offline+" ALL INSTALLED PLUGINS ARE PAUSED"),
+			subStyle.Render(fmt.Sprintf("You have %d plugin(s) in ~/.cloudslash/plugins, all currently inactive.", len(d.pluginRows))),
+			"",
+			keyStyle.Render("[7]")+"  "+descStyle.Render("Open Plugins — press Space or Enter to activate a plugin"),
+			keyStyle.Render("[D]")+"  "+descStyle.Render("Explore the 10,730-node synthetic Demo Sandbox (offline)"),
+			keyStyle.Render("[r]")+"  "+descStyle.Render("Rescan infrastructure once a plugin is active"),
+		)
+	} else {
+		lines = append(lines,
+			th.Style(th.BgSurface).Foreground(th.AccentPrimary).Bold(true).Render(g.Focus+" CLOUDSLASH HORIZON")+mutedStyle.Render("  ·  SDK-FREE CORE"),
+			subStyle.Render("No provider plugins installed yet. Install a plugin to scan real clouds, or try the sandbox:"),
+			"",
+			keyStyle.Render("[7]")+"  "+descStyle.Render("Browse & install plugins from Live Registry (AWS, GCP, Azure, GitHub, K8s...)"),
+			keyStyle.Render("[D]")+"  "+descStyle.Render("Launch the 10,730-node Demo Sandbox (offline, zero credentials needed)"),
+			keyStyle.Render("[r]")+"  "+descStyle.Render("Run a read-only scan after installing a plugin"),
+			"",
+			mutedStyle.Render("CLI quickstart:  cs plugin install aws  ·  cs plugin create <name>  ·  cs tui --demo"),
+		)
 	}
 
-	card := lipgloss.JoinVertical(lipgloss.Center, headline, guidance)
+	if h < 12 || d.w < 54 {
+		compact := lipgloss.JoinVertical(lipgloss.Center,
+			th.Style(th.BgCanvas).Foreground(th.AccentPrimary).Bold(true).Render(g.Focus+" No active provider plugins"),
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [7] to install plugins, [D] for Demo Sandbox, or [r] to rescan."),
+		)
+		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, compact,
+			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
+	}
+
+	cardW := min(84, max(50, d.w-6))
+	innerW := cardW - 6
+	for i := range lines {
+		if lines[i] != "" {
+			lines[i] = fitLine(lines[i], innerW)
+		}
+	}
+	card := th.Style(th.BgSurface).
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(th.BorderSubtle).
+		BorderBackground(th.BgCanvas).
+		Padding(1, 2).
+		Width(cardW).
+		Render(strings.Join(lines, "\n"))
+
 	return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, card,
 		lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
 }

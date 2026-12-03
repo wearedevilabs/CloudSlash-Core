@@ -392,3 +392,52 @@ func TestCockpitCompactASCIIGroupingAndSAUModal(t *testing.T) {
 		t.Fatal("expected Esc to close Egress Calculator modal")
 	}
 }
+
+func TestNoPluginsOnboardingAndEmptyStates(t *testing.T) {
+	d := *NewDashboardWithScanner(false, nil)
+	d.w, d.h = 120, 32
+	d.pluginLoaded = true
+	d.pluginRows = nil
+
+	m, _ := d.Update(scanCompletedMsg{err: fmt.Errorf("no provider plugins discovered")})
+	d = m.(Dashboard)
+
+	v1 := ansi.Strip(d.View().Content)
+	if strings.Contains(v1, "Scan failed") {
+		t.Fatalf("Mode 1 should show welcoming onboarding card, not 'Scan failed':\n%s", v1)
+	}
+	if !strings.Contains(v1, "CLOUDSLASH HORIZON") || !strings.Contains(v1, "Live Registry") || !strings.Contains(v1, "Demo Sandbox") {
+		t.Fatalf("Mode 1 missing onboarding guidance:\n%s", v1)
+	}
+
+	// Mode 2 (Resources) and Mode 3 (Waste) should show the onboarding card, not a false "Zero waste detected"
+	d.mode = ModeResources
+	v2 := ansi.Strip(d.View().Content)
+	if !strings.Contains(v2, "CLOUDSLASH HORIZON") {
+		t.Fatalf("Mode 2 zero-state missing onboarding card:\n%s", v2)
+	}
+
+	d.mode = ModeWaste
+	v3 := ansi.Strip(d.View().Content)
+	if strings.Contains(v3, "Zero waste detected") {
+		t.Fatalf("Mode 3 falsely reported zero waste with 0 resources scanned:\n%s", v3)
+	}
+	if !strings.Contains(v3, "CLOUDSLASH HORIZON") {
+		t.Fatalf("Mode 3 zero-state missing onboarding card:\n%s", v3)
+	}
+
+	// Switching to Mode 7 with 0 installed plugins should auto-focus [B] Live Registry
+	m, _ = d.Update(tea.KeyPressMsg{Code: '7', Text: "7"})
+	d = m.(Dashboard)
+	if d.mode != ModePlugins || d.pluginSection != 1 {
+		t.Fatalf("expected Mode 7 to auto-focus Live Registry (section 1) when 0 plugins installed, got mode=%d section=%d", d.mode, d.pluginSection)
+	}
+
+	// When plugins are installed but all paused, show paused-plugins guidance
+	d.mode = ModeOverview
+	d.pluginRows = []PluginRow{{Name: "aws", Status: "inactive"}}
+	vPaused := ansi.Strip(d.View().Content)
+	if !strings.Contains(vPaused, "ALL INSTALLED PLUGINS ARE PAUSED") {
+		t.Fatalf("expected paused-plugins guidance:\n%s", vPaused)
+	}
+}

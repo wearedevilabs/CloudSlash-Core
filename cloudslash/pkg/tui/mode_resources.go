@@ -16,6 +16,9 @@ func (d Dashboard) renderMode2(h int) string {
 	if h < 1 {
 		return ""
 	}
+	if len(d.display) == 0 {
+		return d.renderZeroState(h)
+	}
 	th := d.activeTheme()
 	if d.w < 80 {
 		if d.inspectorFocus {

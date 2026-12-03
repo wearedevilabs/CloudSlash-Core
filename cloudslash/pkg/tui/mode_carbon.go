@@ -65,7 +65,7 @@ func (d Dashboard) renderMode4(h int) string {
 	if len(cNodes) == 0 {
 		msg := lipgloss.JoinVertical(lipgloss.Center,
 			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline+" No carbon telemetry available"),
-			th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Run a scan [r] or demo mode [D] to compute ISO/IEC 21031 SCI scores."),
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Install a plugin [7], run a scan [r], or launch Demo Sandbox [D] to compute ISO/IEC 21031 SCI scores."),
 		)
 		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, msg,
 			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
