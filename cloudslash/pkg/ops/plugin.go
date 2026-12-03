@@ -326,6 +326,8 @@ func Install(ctx context.Context, ref string) (*InstallResult, error) {
 	}
 	if parsed.Version != "" {
 		githubRef.GitRef = parsed.Version
+	} else if listed.Version != "" {
+		githubRef.Version = listed.Version
 	}
 	resolver, err := registry.NewResolver()
 	if err != nil {

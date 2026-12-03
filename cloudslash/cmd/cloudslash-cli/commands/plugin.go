@@ -234,7 +234,7 @@ cloudslash_min_version: "2.0.0"
 `, name, displayName, pluginName, name)
 
 	// plugin.json — manifest v2, the npm-style distribution manifest.
-	// Authors fill in real sha256 digests when they cut a release.
+	// `cs plugin publish --version=v0.1.0` automatically fills real SHA-256 digests and uploads all 4 platforms.
 	pluginJSON := fmt.Sprintf(`{
   "schema_version": 2,
   "name": %q,
@@ -249,11 +249,18 @@ cloudslash_min_version: "2.0.0"
     "binary": { "command": %q, "protocol": "grpc+goplugin" }
   },
   "assets": [
-    { "platform": "darwin/arm64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_darwin_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-    { "platform": "linux/amd64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_linux_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
+    { "platform": "linux/amd64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_linux_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "linux/arm64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_linux_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "darwin/amd64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_darwin_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "darwin/arm64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_darwin_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
   ]
 }
-`, name, displayName, name, pluginName, pluginName, pluginName, pluginName, pluginName)
+`, name, displayName, name, pluginName,
+		pluginName, pluginName,
+		pluginName, pluginName,
+		pluginName, pluginName,
+		pluginName, pluginName,
+	)
 
 	// Write static utility files for compilation and dependencies.
 	files := map[string]string{
@@ -276,9 +283,10 @@ cloudslash_min_version: "2.0.0"
 	fmt.Println()
 	fmt.Println(dim.Render("  Next steps:"))
 	fmt.Println(dim.Render("    1. cd " + dir))
-	fmt.Println(dim.Render("    2. Implement Scan() and Unwind() in main.go"))
-	fmt.Println(dim.Render("    3. Run `cloudslash plugin dev` to build and test live"))
-	fmt.Println(dim.Render("    4. Run `cloudslash plugin publish --version=v0.1.0` to share with the community"))
+	fmt.Println(dim.Render("    2. Implement Scan() (and optional Unwind()) in main.go"))
+	fmt.Println(dim.Render("    3. Run `cs plugin dev` to build and install into ~/.cloudslash/plugins/"))
+	fmt.Println(dim.Render("    4. Run `cs tui --allow-unsigned` (or `cs scan --allow-unsigned`) to see your resources live"))
+	fmt.Println(dim.Render("    5. Run `cs plugin publish --version=v0.1.0` to cross-compile & release all 4 platforms"))
 
 	return nil
 }
@@ -442,6 +450,28 @@ func (p *{{.StructName}}Provider) GetMetadata(_ context.Context, _ *pb.GetMetada
 func (p *{{.StructName}}Provider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error {
 	_ = req
 	_ = stream
+
+	// Quickstart: replace the error below with your API calls and stream batches:
+	//
+	//   props, _ := json.Marshal(map[string]any{
+	//       "name":     "example-node",
+	//       "region":   "us-east-1",
+	//       "is_waste": true,
+	//   })
+	//   crn := "crn:devi:{{.NameLower}}:us-east-1:compute:instance:default:node-001"
+	//   return stream.Send(&pb.ScanResponse{
+	//       Nodes: []*pb.Node{
+	//           {Crn: crn, Properties: props, Cost: 42.00},
+	//       },
+	//       Findings: []*pb.Finding{
+	//           {
+	//               Crn: crn, IsWaste: true, RiskScore: 70,
+	//               Reason: "Idle for 14+ days", SuggestedAction: "stop",
+	//               ProjectedSavingsUsd: 42.00,
+	//           },
+	//       },
+	//   })
+
 	return fmt.Errorf("{{.NameLower}} scan is not implemented")
 }
 

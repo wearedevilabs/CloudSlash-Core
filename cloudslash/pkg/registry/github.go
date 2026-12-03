@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
@@ -20,10 +21,54 @@ var manifestLocations = []string{
 	"manifest.yaml",           // legacy v1 (converted on read)
 }
 
+// releaseManifestURLs returns GitHub Release asset URLs where `cs plugin publish`
+// uploads the release manifest v2 containing per-platform binary assets and SHA-256s.
+func (r *Ref) releaseManifestURLs() []string {
+	if r == nil || r.Owner == "" || r.Repo == "" {
+		return nil
+	}
+	base := "https://github.com/" + r.Owner + "/" + r.Repo + "/releases"
+	var urls []string
+	seen := map[string]bool{}
+	add := func(u string) {
+		if !seen[u] {
+			seen[u] = true
+			urls = append(urls, u)
+		}
+	}
+	tag := strings.TrimSpace(r.GitRef)
+	if tag == "" {
+		tag = strings.TrimSpace(r.Version)
+	}
+	if tag != "" {
+		if !strings.HasPrefix(tag, "v") {
+			add(base + "/download/v" + tag + "/plugin.json")
+		}
+		add(base + "/download/" + tag + "/plugin.json")
+	}
+	add(base + "/latest/download/plugin.json")
+	return urls
+}
+
 // FetchGitHubManifest fetches and parses the plugin manifest from a GitHub
-// repository, probing the known locations. Returns the manifest and the URL
-// it was fetched from.
+// repository. It probes the GitHub Release's `plugin.json` first (which carries
+// cross-platform binary assets and SHA-256 digests), then falls back to the
+// raw repository files (`plugin.json`, `.cloudslash/plugin.json`, `manifest.yaml`).
 func (r *Resolver) FetchGitHubManifest(ref *Ref) (*manifest.Manifest, string, error) {
+	for _, url := range ref.releaseManifestURLs() {
+		data, err := r.httpGet(url)
+		if err != nil {
+			continue
+		}
+		m, err := manifest.Parse(data)
+		if err != nil {
+			continue
+		}
+		if len(m.Assets) > 0 {
+			return m, url, nil
+		}
+	}
+
 	base := ref.GitHubBase()
 	for _, loc := range manifestLocations {
 		url := base + "/" + loc

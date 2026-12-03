@@ -310,3 +310,24 @@ func httpGetBytes(t *testing.T, url string) ([]byte, error) {
 	}
 	return io.ReadAll(resp.Body)
 }
+
+func TestReleaseManifestURLsAndPlatformMatch(t *testing.T) {
+	ref := &Ref{GitHub: true, Owner: "wearedevilabs", Repo: "cloudslash-plugin-aws", Version: "2.0.1"}
+	urls := ref.releaseManifestURLs()
+	if len(urls) < 2 || urls[0] != "https://github.com/wearedevilabs/cloudslash-plugin-aws/releases/download/v2.0.1/plugin.json" {
+		t.Fatalf("unexpected releaseManifestURLs: %v", urls)
+	}
+	if urls[len(urls)-1] != "https://github.com/wearedevilabs/cloudslash-plugin-aws/releases/latest/download/plugin.json" {
+		t.Fatalf("expected latest release fallback URL, got %v", urls)
+	}
+
+	if binaryURLMatchesPlatform("https://example.com/cloudslash-plugin-aws_linux_amd64", "darwin", "arm64") {
+		t.Fatal("linux_amd64 URL must not match darwin/arm64")
+	}
+	if !binaryURLMatchesPlatform("https://example.com/cloudslash-plugin-aws_darwin_arm64", "darwin", "arm64") {
+		t.Fatal("darwin_arm64 URL must match darwin/arm64")
+	}
+	if !binaryURLMatchesPlatform("https://example.com/cloudslash-plugin-generic", "darwin", "arm64") {
+		t.Fatal("generic URL without OS/arch suffix should be allowed")
+	}
+}

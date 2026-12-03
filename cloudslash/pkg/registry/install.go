@@ -101,7 +101,7 @@ func (r *Resolver) installRef(ref *Ref, cliVersion, expectedName string, listed 
 		} else if m.Entrypoints.Binary.Command == "" {
 			m.Entrypoints.Binary.Command = filepath.Base(listed.BinaryURL)
 		}
-		if _, assetErr := m.AssetFor(platform); assetErr != nil {
+		if _, assetErr := m.AssetFor(platform); assetErr != nil && binaryURLMatchesPlatform(listed.BinaryURL, runtime.GOOS, runtime.GOARCH) {
 			m.Assets = append(m.Assets, manifest.Asset{
 				Platform: platform,
 				URL:      listed.BinaryURL,
@@ -257,6 +257,34 @@ func verifySDKManifestSignature(m *manifest.Manifest, pub ed25519.PublicKey) err
 		return fmt.Errorf("manifest signature mismatch")
 	}
 	return nil
+}
+
+// binaryURLMatchesPlatform guards the single-URL catalog fallback so a binary
+// explicitly named for another OS/arch (e.g. `_linux_amd64` on darwin/arm64)
+// is never silently installed on the wrong host.
+func binaryURLMatchesPlatform(rawURL, goos, goarch string) bool {
+	base := strings.ToLower(filepath.Base(rawURL))
+	knownOS := []string{"darwin", "linux", "windows"}
+	for _, osName := range knownOS {
+		if strings.Contains(base, "_"+osName+"_") || strings.Contains(base, "-"+osName+"-") || strings.HasSuffix(base, "_"+osName) {
+			if osName != strings.ToLower(goos) {
+				return false
+			}
+		}
+	}
+	knownArch := []string{"amd64", "arm64", "x86_64", "386"}
+	for _, arch := range knownArch {
+		if strings.Contains(base, "_"+arch) || strings.Contains(base, "-"+arch) {
+			norm := arch
+			if norm == "x86_64" {
+				norm = "amd64"
+			}
+			if norm != strings.ToLower(goarch) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // replacePluginDirectory keeps an existing install intact until the new bundle
