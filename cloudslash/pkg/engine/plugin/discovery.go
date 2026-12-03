@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
 )
 
 // FindPlugin searches for a plugin executable by name.
@@ -135,13 +137,22 @@ func DiscoverAll() []DiscoveredPlugin {
 					continue
 				}
 				pluginDir := filepath.Join(dir, subdirName)
-				// Try standard binary name candidates inside the bundle directory.
-				candidates := []string{
+				// Respect inactive toggle (.disabled marker).
+				if _, err := os.Stat(filepath.Join(pluginDir, ".disabled")); err == nil {
+					continue
+				}
+				// Try manifest v2 binary entrypoint first, then standard name candidates.
+				var candidates []string
+				if m2, err := sdkmanifest.ParseFile(filepath.Join(pluginDir, "plugin.json")); err == nil &&
+					m2.Entrypoints != nil && m2.Entrypoints.Binary != nil && m2.Entrypoints.Binary.Command != "" {
+					candidates = append(candidates, filepath.Join(pluginDir, filepath.Base(m2.Entrypoints.Binary.Command)))
+				}
+				candidates = append(candidates,
 					filepath.Join(pluginDir, prefix+subdirName),
 					filepath.Join(pluginDir, prefix+subdirName+".exe"),
 					filepath.Join(pluginDir, subdirName),
 					filepath.Join(pluginDir, subdirName+".exe"),
-				}
+				)
 				for _, cand := range candidates {
 					info, err := os.Stat(cand)
 					if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {

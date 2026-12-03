@@ -112,15 +112,22 @@ func ListPlugins() []PluginStatus {
 				Version: pkg.Version,
 				Type:    string(pkg.Type),
 				Source:  "registry",
-				Status:  "installed",
+				Status:  "active",
 			}
-			if loaded[strings.ToLower(pkg.Name)] {
-				row.Status = "loaded"
+			if !pkg.Active {
+				row.Status = "inactive"
+			} else if loaded[strings.ToLower(pkg.Name)] {
+				row.Status = "active"
 			}
-			// Manifest v2 lock records carry the true source.
-			if m, err := sdkmanifest.ParseFile(filepath.Join(pkg.Dir, "plugin.json")); err == nil && m.Source != "" {
-				row.Source = m.Source
-				if m.Version != "" && pkg.Version == "dev" || pkg.Version == "custom" {
+			// Manifest v2 lock records carry the true source and type.
+			if m, err := sdkmanifest.ParseFile(filepath.Join(pkg.Dir, "plugin.json")); err == nil {
+				if m.Source != "" {
+					row.Source = m.Source
+				}
+				if m.Type != "" {
+					row.Type = m.Type
+				}
+				if m.Version != "" && (pkg.Version == "dev" || pkg.Version == "custom") {
 					row.Version = m.Version
 				}
 			}
@@ -329,6 +336,30 @@ func Install(ctx context.Context, ref string) (*InstallResult, error) {
 		return nil, err
 	}
 	return &InstallResult{Manifest: m, InstallDir: filepath.Join(resolver.PluginsDir(), m.Name), Kind: "plugin"}, nil
+}
+
+// TogglePlugin enables or disables an installed plugin by removing or creating
+// a .disabled marker file in its plugin directory. Returns the new active state.
+func TogglePlugin(name string) (bool, error) {
+	resolver, err := registry.NewResolver()
+	if err != nil {
+		return false, err
+	}
+	pluginDir := filepath.Join(resolver.PluginsDir(), name)
+	if info, err := os.Stat(pluginDir); err != nil || !info.IsDir() {
+		return false, fmt.Errorf("plugin %q is not installed in %s", name, resolver.PluginsDir())
+	}
+	marker := filepath.Join(pluginDir, ".disabled")
+	if _, err := os.Stat(marker); err == nil {
+		if err := os.Remove(marker); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if err := os.WriteFile(marker, []byte("disabled\n"), 0o644); err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // Uninstall removes an installed plugin or policy package by name and

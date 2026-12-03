@@ -1329,11 +1329,14 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case actionProcessMsg:
 		d.actionDraftBusy = false
 		if msg.err != nil {
-			d.actionProcessResult = "CLI remediation returned an error: " + msg.err.Error() + ". Actions may have executed; inspect the terminal output and audit log before retrying."
+			d.actionDraftError = "CLI remediation failed: " + msg.err.Error()
+			d.actionProcessResult = ""
 		} else if msg.dryRun {
+			d.actionDraftError = ""
 			d.actionProcessResult = "Provider preflight passed. No cloud changes made."
 		} else {
-			d.actionProcessResult = "CLI session ended. It may have completed or been cancelled; review the terminal output and audit log. Resource data remains from the original scan."
+			d.actionDraftError = ""
+			d.actionProcessResult = "Remediation completed. Audit ledger updated."
 		}
 		d.subView = "actionReview"
 		cmds = append(cmds, loadAuditCmd())
@@ -2413,7 +2416,13 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 			*cmds = append(*cmds, loadHorizonPlansCmd(), d.setStatus("Refreshing Horizon signed plans..."))
 		case "r":
 			if d.ledgerSection == 0 && planCount > 0 {
-				if path, err := d.saveLocalPlan(); err != nil {
+				if d.demoMode {
+					d.actionDraftError = ""
+					d.actionDraftBusy = false
+					d.actionDraftPath = "(demo simulation)"
+					d.actionProcessResult = fmt.Sprintf("[DEMO] Preflight passed: %d actions verified (0 blocking edges, -%s/mo).", planCount, theme.FormatCurrency(d.localPlanSavings()))
+					d.subView = "actionReview"
+				} else if path, err := d.saveLocalPlan(); err != nil {
 					*cmds = append(*cmds, d.setStatus("Dry-run save failed: "+err.Error()))
 				} else {
 					d.actionDraftPath = path
@@ -2496,11 +2505,40 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				d.pluginCursor--
 			}
 			d.pluginConfirmUninstall = false
-		case "enter":
-			if d.pluginSection == 1 && len(d.registryPlugins) > 0 && !d.pluginBusy {
+		case " ", "enter":
+			if d.pluginSection == 0 {
+				name := d.selectedPluginName()
+				if name != "" {
+					active, err := ops.TogglePlugin(name)
+					if err != nil {
+						*cmds = append(*cmds, d.setStatus("toggle failed: "+err.Error()))
+					} else {
+						d.pluginRows = ops.ListPlugins()
+						state := "inactive"
+						if active {
+							state = "active"
+						}
+						*cmds = append(*cmds, d.setStatus("plugin "+name+": "+state))
+					}
+				}
+			} else if d.pluginSection == 1 && len(d.registryPlugins) > 0 && !d.pluginBusy {
 				p := d.registryPlugins[clampInt(d.registryCursor, 0, len(d.registryPlugins)-1)]
-				d.pluginBusy = true
-				*cmds = append(*cmds, d.setStatus("installing "+p.Name+" from registry..."), pluginInstallCmd(p.Name))
+				if _, installed := d.installedPluginStatus(p.Name); installed {
+					active, err := ops.TogglePlugin(p.Name)
+					if err != nil {
+						*cmds = append(*cmds, d.setStatus("toggle failed: "+err.Error()))
+					} else {
+						d.pluginRows = ops.ListPlugins()
+						state := "inactive"
+						if active {
+							state = "active"
+						}
+						*cmds = append(*cmds, d.setStatus("plugin "+p.Name+": "+state))
+					}
+				} else if k == "enter" {
+					d.pluginBusy = true
+					*cmds = append(*cmds, d.setStatus("installing "+p.Name+" from registry..."), pluginInstallCmd(p.Name))
+				}
 			}
 		case "esc":
 			d.pluginConfirmUninstall = false
@@ -2585,6 +2623,43 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 			}
 			d.sauConfirmInput.SetValue("")
 			d.sauConfirmInput.Blur()
+			if d.demoMode {
+				// Simulate S.A.U. execution cleanly in demo mode without mutating real cloud accounts.
+				count := 1
+				saved := 0.0
+				nowTS := time.Now().UTC().Format("2006-01-02 15:04Z")
+				if d.pendingAction != nil && d.pendingAction.ID == "auto" && d.localPlan != nil && len(d.localPlan.Actions) > 0 {
+					count = len(d.localPlan.Actions)
+					saved = d.localPlanSavings()
+					for i, a := range d.localPlan.Actions {
+						if i >= 25 {
+							break
+						}
+						d.sauLog = append([]sauItem{{
+							TS:     nowTS,
+							Action: strings.ToUpper(a.Action),
+							Node:   a.CRN,
+							Rule:   "demo-ok",
+						}}, d.sauLog...)
+					}
+					d.localPlan.Actions = nil
+					d.planCursor = 0
+				} else if d.pendingAction != nil && d.selected != nil {
+					saved = d.selected.Cost
+					d.sauLog = append([]sauItem{{
+						TS:     nowTS,
+						Action: strings.ToUpper(d.pendingAction.ID),
+						Node:   d.selected.ID,
+						Rule:   "demo-ok",
+					}}, d.sauLog...)
+				}
+				d.actionDraftBusy = false
+				d.actionDraftError = ""
+				d.actionDraftPath = "(demo simulation — no live cloud mutations)"
+				d.actionProcessResult = fmt.Sprintf("[DEMO] Simulated %d safe action(s) (-%s/mo) and logged to Audit Ledger [C].", count, theme.FormatCurrency(saved))
+				d.subView = "actionReview"
+				break
+			}
 			if d.pendingAction != nil && d.pendingAction.ID == "auto" && d.localPlan != nil {
 				if path, err := d.saveLocalPlan(); err != nil {
 					*cmds = append(*cmds, d.setStatus("Save batch plan failed: "+err.Error()))

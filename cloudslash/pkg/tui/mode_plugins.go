@@ -15,6 +15,18 @@ import (
 // PluginRow aliases ops.PluginStatus for Mode 7 Plugin Manager.
 type PluginRow = ops.PluginStatus
 
+func (d Dashboard) installedPluginStatus(name string) (string, bool) {
+	for _, p := range d.pluginRows {
+		if strings.EqualFold(p.Name, name) {
+			if strings.EqualFold(p.Status, "inactive") {
+				return "inactive", true
+			}
+			return "active", true
+		}
+	}
+	return "", false
+}
+
 func (d Dashboard) renderMode7(h int) string {
 	if h < 1 {
 		return ""
@@ -107,7 +119,10 @@ func (d Dashboard) renderMode7(h int) string {
 		runtime := nonEmptyOr(p.Type, "gRPC")
 
 		statusKey := "READY"
-		statusLabel := nonEmptyOr(p.Status, "ready")
+		statusLabel := nonEmptyOr(p.Status, "active")
+		if strings.EqualFold(statusLabel, "loaded") || strings.EqualFold(statusLabel, "installed") {
+			statusLabel = "active"
+		}
 		for _, od := range d.pluginOutdated {
 			if od.Name == p.Name && od.Latest != "" && od.Latest != od.Current {
 				statusKey = "UPDATE"
@@ -120,7 +135,11 @@ func (d Dashboard) renderMode7(h int) string {
 		}
 		_, stFg, stBg := th.StatusBadge(statusKey, sel)
 		stText := g.Optimal + " " + statusLabel
-		if statusKey == "UPDATE" {
+		if strings.EqualFold(statusLabel, "inactive") {
+			stFg = th.TextMuted
+			stBg = rowBg
+			stText = g.Offline + " inactive"
+		} else if statusKey == "UPDATE" {
 			stText = g.Flag + " " + statusLabel
 		}
 
@@ -147,9 +166,9 @@ func (d Dashboard) renderMode7(h int) string {
 		}
 	} else {
 		footLines = []string{
-			th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("PLUGIN DETAIL · "+theme.Sanitize(selP.Name), innerW)),
+			th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("PLUGIN DETAIL · "+theme.Sanitize(selP.Name)+"  ([Space/Enter] Toggle Active/Inactive)", innerW)),
 			th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(
-				fitLine(fmt.Sprintf("  Source: %s  ·  [i] Install  [o] Outdated  [u] Update  [l] Logs  [x] Uninstall  [r] Reload", nonEmptyOr(selP.Source, "local")), innerW),
+				fitLine(fmt.Sprintf("  Source: %s  ·  [h] Registry  [i] Install  [o] Outdated  [u] Update  [l] Logs  [x] Uninstall", nonEmptyOr(selP.Source, "local")), innerW),
 			),
 		}
 	}
@@ -186,13 +205,13 @@ func (d Dashboard) renderLiveRegistryView(h int, topLines []string, rule string)
 
 	const footerH = 4
 	tableH := max(3, availH-footerH)
-	descW := max(16, d.w-58)
+	descW := max(14, d.w-70)
 	hdr := th.RenderRow([]theme.Cell{
-		{Text: "PLUGIN", Width: 20, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
-		{Text: "VERSION", Width: 10, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "PLUGIN", Width: 18, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "VERSION", Width: 9, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
 		{Text: "TYPE", Width: 11, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
-		{Text: "AUTHOR", Width: 13, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
 		{Text: "DESCRIPTION", Width: descW, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+		{Text: "STATUS", Width: 14, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
 	}, th.BgCanvas, d.w, false)
 
 	var tableLines []string
@@ -211,12 +230,31 @@ func (d Dashboard) renderLiveRegistryView(h int, topLines []string, rule string)
 		if sel {
 			prefix = g.Focus + " "
 		}
+
+		stTxt := "[Enter] install"
+		stFg := th.AccentPrimary
+		stBg := rowBg
+		keepBg := false
+		if st, ok := d.installedPluginStatus(p.Name); ok {
+			if st == "inactive" {
+				stTxt = g.Offline + " inactive"
+				stFg = th.TextMuted
+			} else {
+				stTxt = g.Optimal + " active"
+				stFg = th.StatusOptimal
+				if sel {
+					stBg = th.StatusOptimalBg
+					keepBg = true
+				}
+			}
+		}
+
 		tableLines = append(tableLines, th.RenderRow([]theme.Cell{
-			{Text: prefix + theme.Sanitize(p.Name), Width: 20, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
-			{Text: nonEmptyOr(p.Version, "latest"), Width: 10, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: prefix + theme.Sanitize(p.Name), Width: 18, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+			{Text: nonEmptyOr(p.Version, "latest"), Width: 9, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
 			{Text: "[" + nonEmptyOr(p.Type, "plugin") + "]", Width: 11, Style: th.Style(th.AccentMuted).Foreground(th.AccentPrimary), KeepBg: true},
-			{Text: nonEmptyOr(p.Author, "community"), Width: 13, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
 			{Text: theme.Sanitize(p.Description), Width: descW, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+			{Text: stTxt, Width: 14, Align: lipgloss.Right, Style: th.Style(stBg).Foreground(stFg).Bold(true), KeepBg: keepBg},
 		}, rowBg, d.w, sel))
 	}
 	for len(tableLines) < tableH {
@@ -225,8 +263,12 @@ func (d Dashboard) renderLiveRegistryView(h int, topLines []string, rule string)
 
 	selP := d.registryPlugins[cur]
 	innerW := max(24, d.w-4)
+	actionHint := "Enter Install"
+	if st, ok := d.installedPluginStatus(selP.Name); ok {
+		actionHint = "Installed (" + st + ") · Space/Enter Toggle Active/Inactive"
+	}
 	footLines := []string{
-		th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("REGISTRY PLUGIN · "+theme.Sanitize(selP.Name)+"  (Enter to install)", innerW)),
+		th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("REGISTRY PLUGIN · "+theme.Sanitize(selP.Name)+"  ("+actionHint+")", innerW)),
 		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(fitLine("  Repo: "+nonEmptyOr(selP.Repository, "registry.cloudslash.dev")+"  ·  Publish yours: cs plugin publish --version=v1.0.0", innerW)),
 	}
 	footer := th.PaneStyle(false, th.BgSurface).Padding(0, 1).Width(d.w).Height(footerH).Render(strings.Join(footLines, "\n"))

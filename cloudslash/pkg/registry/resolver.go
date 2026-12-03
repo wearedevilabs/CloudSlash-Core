@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 
+	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -160,8 +161,24 @@ func (r *Resolver) scanDir(dir string, pkgType PackageType) ([]InstalledPackage,
 			continue
 		}
 		pkgDir := filepath.Join(dir, entry.Name())
-		manifestPath := filepath.Join(pkgDir, "manifest.yaml")
+		_, disabledErr := os.Stat(filepath.Join(pkgDir, ".disabled"))
+		isActive := disabledErr != nil
 
+		// Support manifest v2 (plugin.json) installed from the live registry or `cs plugin dev`.
+		if pkgType == PackageTypePlugin {
+			if m2, m2Err := sdkmanifest.ParseFile(filepath.Join(pkgDir, "plugin.json")); m2Err == nil {
+				packages = append(packages, InstalledPackage{
+					Name:    m2.Name,
+					Type:    pkgType,
+					Version: m2.Version,
+					Dir:     pkgDir,
+					Active:  isActive,
+				})
+				continue
+			}
+		}
+
+		manifestPath := filepath.Join(pkgDir, "manifest.yaml")
 		manifest, err := readManifest(manifestPath)
 		if err != nil {
 			// Directory exists but has no valid manifest -- check if it's a plugin directory with a plugin binary
@@ -186,7 +203,7 @@ func (r *Resolver) scanDir(dir string, pkgType PackageType) ([]InstalledPackage,
 						Type:    pkgType,
 						Version: "custom",
 						Dir:     pkgDir,
-						Active:  true,
+						Active:  isActive,
 					})
 				}
 			}
@@ -198,7 +215,7 @@ func (r *Resolver) scanDir(dir string, pkgType PackageType) ([]InstalledPackage,
 			Type:    pkgType,
 			Version: manifest.Version,
 			Dir:     pkgDir,
-			Active:  true,
+			Active:  isActive,
 		})
 	}
 	return packages, nil
