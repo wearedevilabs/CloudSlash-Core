@@ -57,6 +57,40 @@ func TestPluginScaffoldHyphenatedNameProducesValidGo(t *testing.T) {
 	}
 }
 
+func TestPluginKitStarterGeneratesValidGoTestsAndAgentsGuide(t *testing.T) {
+	dir := t.TempDir()
+	opts := pluginScaffoldOptions{
+		Name:        "Omg",
+		StructName:  "Omg",
+		NameLower:   "omg",
+		RepoName:    "cloudslash-plugin-omg",
+		Author:      "DrSkyle",
+		Category:    "cloud",
+		Description: "Omg provider plugin",
+		Starter:     true,
+	}
+	files, err := renderPluginKitFiles(opts, dir)
+	if err != nil {
+		t.Fatalf("renderPluginKitFiles failed: %v", err)
+	}
+	if len(files) != 4 {
+		t.Fatalf("expected 4 kit files, got %v", files)
+	}
+	for _, goFile := range []string{"main.go", "main_test.go"} {
+		if _, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, goFile), nil, parser.AllErrors); err != nil {
+			t.Fatalf("%s is not valid Go: %v", goFile, err)
+		}
+	}
+	mainBytes, _ := os.ReadFile(filepath.Join(dir, "main.go"))
+	if !strings.Contains(string(mainBytes), "stream.Send(&pb.ScanResponse{") || !strings.Contains(string(mainBytes), "crn:devi:omg:") {
+		t.Fatalf("starter main.go missing runnable Scan() sample")
+	}
+	agentsBytes, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if !strings.Contains(string(agentsBytes), "crn:devi:omg:") || !strings.Contains(string(agentsBytes), "ProjectedSavingsUsd") {
+		t.Fatalf("AGENTS.md missing CRN / SDK v1.0.0 guidance")
+	}
+}
+
 func TestSignPayloadEd25519(t *testing.T) {
 	seed := bytesRepeat(0x42, ed25519.SeedSize)
 	seedHex := hex.EncodeToString(seed)

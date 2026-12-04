@@ -4,7 +4,7 @@
 
 # CloudSlash Horizon — Core CLI & Terminal Cockpit
 
-**Local-first, provider-agnostic infrastructure graph, FinOps waste triage, ISO/IEC 21031 carbon accounting, and Safe Autonomous Unwind (S.A.U.) engine.**
+**SDK-free, local-first infrastructure graph, blast-radius topology, CEL policy mesh, cost/carbon intelligence, and Safe Autonomous Unwind (S.A.U.) engine.**
 
 [![Release](https://img.shields.io/github/v/release/wearedevilabs/CloudSlash-Core?style=flat-square&color=6E9BFF)](https://github.com/wearedevilabs/CloudSlash-Core/releases/latest)
 [![Core License: AGPLv3](https://img.shields.io/badge/core-AGPLv3-blue?style=flat-square)](LICENSE)
@@ -49,7 +49,7 @@ cs tui --ascii         # Pure 1-cell ASCII glyphs for legacy terminals
 | `4` | **Carbon** | ISO/IEC 21031:2024 Software Carbon Intensity (`SCI = (O + M) / R`) ranking with 10-cell grid intensity gauges and SCI Transparency Drawer |
 | `5` | **Topology** | Cross-scope network segments, `Enter` BadgerDB Link Drill-Down pane, and `e` Interactive Egress & Transfer Calculator |
 | `6` | **Plans** | Segmented Cockpit (`[A] Local Staged \| [B] Horizon Handoffs \| [C] Audit Ledger`) with Ed25519 verification, S.A.U. preflight, and 1-row Ambient Pulse Bar |
-| `7` | **Plugins** | `[A] Installed \| [B] Live Registry` (`registry.cloudslash.dev`), one-key `Enter` install, `o` update checks, `u` upgrades, and `l` stderr log ring buffer |
+| `7` | **Plugins** | `[A] Installed \| [B] Live Registry` (`registry.cloudslash.dev`), one-key `Space`/`Enter` Active↔Inactive toggle or install, `o` update checks, `u` upgrades, and `l` stderr log ring buffer |
 
 ### Key Bindings (Case-Insensitive)
 
@@ -97,11 +97,12 @@ cs plugin install gcp                      # Download, SHA-256 verify, and insta
 cs plugin list                             # Show installed plugins
 cs plugin update                           # Check and update installed plugins
 
-# Author & publish your own plugin
+# Author & publish your own plugin (interactive wizard + AGENTS.md + main_test.go)
 cs plugin create my-collector
 cd cloudslash-plugin-my-collector
 cs plugin dev                              # Runs go mod tidy, builds, installs locally
-cs plugin publish --version=v0.1.0         # Publish to registry.cloudslash.dev
+cs tui --allow-unsigned                    # Inspect your plugin live in the TUI
+cs plugin publish --version=v0.1.0         # Cross-compile all 4 platforms & publish GitHub Release
 ```
 
 ## Architecture

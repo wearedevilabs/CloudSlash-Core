@@ -56,6 +56,10 @@ var (
 	registryTypeFilter string
 	pluginLangFlag     string
 	pluginAIFlag       bool
+	pluginYesFlag      bool
+	pluginStarterFlag  bool
+	pluginInstallFlag  bool
+	pluginOpenFlag     string
 )
 
 var pluginDevCmd = &cobra.Command{
@@ -111,7 +115,11 @@ peer-to-peer (github:owner/repo) plugins re-fetch their manifest from GitHub.`,
 func initPluginSection_0() {
 	pluginSearchCmd.Flags().StringVar(&registryTypeFilter, "type", "", "Filter by type: plugin or policy")
 	pluginCreateCmd.Flags().StringVar(&pluginLangFlag, "lang", "go", "Starter kit language runtime: go, python, ts, or wasm")
-	pluginCreateCmd.Flags().BoolVar(&pluginAIFlag, "ai", false, "Interactive BYOK AI-assisted plugin scaffolding wizard")
+	pluginCreateCmd.Flags().BoolVar(&pluginAIFlag, "ai", false, "Force interactive plugin scaffolding wizard")
+	pluginCreateCmd.Flags().BoolVarP(&pluginYesFlag, "yes", "y", false, "Skip interactive prompts and use defaults")
+	pluginCreateCmd.Flags().BoolVar(&pluginStarterFlag, "starter", false, "Include a runnable sample Scan() that streams 2 starter resources + 1 waste finding")
+	pluginCreateCmd.Flags().BoolVar(&pluginInstallFlag, "install", false, "Build and install into ~/.cloudslash/plugins/<name>/ immediately after scaffolding")
+	pluginCreateCmd.Flags().StringVar(&pluginOpenFlag, "open", "", "Open the generated folder after scaffolding: finder, cursor, code, or none")
 	PluginCmd.AddCommand(pluginCreateCmd)
 	PluginCmd.AddCommand(pluginDevCmd)
 	PluginCmd.AddCommand(pluginSearchCmd)
@@ -134,48 +142,103 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 
 	ok := lipgloss.NewStyle().Foreground(lipgloss.Color("#4E876A")).Bold(true)
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A"))
+	accent := lipgloss.NewStyle().Foreground(lipgloss.Color("#5BA899")).Bold(true)
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F4F4F5"))
 
-	var (
-		serviceDesc  string = displayName + " Cloud Infrastructure"
-		targetVector string = "full"
-		aiProvider   string = "openai"
-	)
-	if pluginAIFlag {
+	opts := pluginScaffoldOptions{
+		Name:        displayName,
+		StructName:  toPascalIdent(displayName),
+		NameLower:   name,
+		RepoName:    pluginName,
+		Author:      detectDefaultAuthor(),
+		Category:    "cloud",
+		Description: displayName + " provider plugin for CloudSlash",
+		Starter:     pluginStarterFlag,
+	}
+	autoInstall := pluginInstallFlag
+	openTarget := strings.ToLower(strings.TrimSpace(pluginOpenFlag))
+
+	// Interactive click-click wizard when attached to a real terminal (unless -y/--yes).
+	useWizard := (isInteractiveTerminal() && !pluginYesFlag) || pluginAIFlag
+	if useWizard {
+		starterMode := "starter"
+		if cmd.Flags().Changed("starter") && !pluginStarterFlag {
+			starterMode = "skeleton"
+		}
+		if !cmd.Flags().Changed("install") {
+			autoInstall = true
+		}
+		openOpts := []huh.Option[string]{}
+		if _, err := exec.LookPath("cursor"); err == nil {
+			openOpts = append(openOpts, huh.NewOption("Open in Cursor", "cursor"))
+		}
+		if _, err := exec.LookPath("code"); err == nil {
+			openOpts = append(openOpts, huh.NewOption("Open in VS Code", "code"))
+		}
+		openOpts = append(openOpts,
+			huh.NewOption("Open folder in Finder / File Manager", "finder"),
+			huh.NewOption("Stay in terminal", "none"),
+		)
+		if openTarget == "" {
+			openTarget = "finder"
+			if len(openOpts) > 0 {
+				openTarget = openOpts[0].Value
+			}
+		}
+
+		fmt.Println(title.Render("CLOUDSLASH PLUGIN CREATOR"))
+		fmt.Println(dim.Render("  Build a standalone gRPC provider plugin in seconds (Apache-2.0 SDK v1.0.0)"))
+		fmt.Println()
+
 		form := huh.NewForm(
 			huh.NewGroup(
+				huh.NewSelect[string]().
+					Title("What will this plugin scan?").
+					Options(
+						huh.NewOption("Cloud / Infrastructure API (VMs, volumes, buckets, DNS)", "cloud"),
+						huh.NewOption("Database / Storage (Postgres, Redis, Snowflake, S3)", "database"),
+						huh.NewOption("Kubernetes / Containers (pods, PVCs, nodes, registries)", "k8s"),
+						huh.NewOption("SaaS / Git / CI (repos, runners, seats, licenses)", "saas"),
+						huh.NewOption("Custom / Internal Platform", "custom"),
+					).
+					Value(&opts.Category),
 				huh.NewInput().
-					Title("Target Service Description").
-					Description("e.g. Cloudflare Workers, DigitalOcean Droplets, Snowflake").
-					Value(&serviceDesc),
+					Title("Short description").
+					Value(&opts.Description),
+				huh.NewInput().
+					Title("GitHub username or organization").
+					Description("Used for go.mod, manifest.yaml, and GitHub Release URLs").
+					Value(&opts.Author),
 				huh.NewSelect[string]().
-					Title("Primary Intelligence Vector").
+					Title("Starter code").
 					Options(
-						huh.NewOption("Comprehensive (FinOps + GreenOps + Topology)", "full"),
-						huh.NewOption("FinOps Spend & Idle Waste", "finops"),
-						huh.NewOption("GreenOps Carbon Emissions (ISO/IEC 21031)", "carbon"),
+						huh.NewOption("Runnable starter (Recommended — streams 2 sample resources + 1 waste finding immediately)", "starter"),
+						huh.NewOption("Strict empty skeleton (fails until you implement Scan)", "skeleton"),
 					).
-					Value(&targetVector),
+					Value(&starterMode),
+				huh.NewConfirm().
+					Title("Build & install into ~/.cloudslash/plugins/" + name + "/ right now?").
+					Affirmative("Yes, build & install").
+					Negative("No, scaffold only").
+					Value(&autoInstall),
 				huh.NewSelect[string]().
-					Title("BYOK AI Assistant").
-					Options(
-						huh.NewOption("OpenAI (OPENAI_API_KEY)", "openai"),
-						huh.NewOption("Google Gemini (GEMINI_API_KEY)", "gemini"),
-						huh.NewOption("Anthropic Claude (ANTHROPIC_API_KEY)", "anthropic"),
-						huh.NewOption("Local Ollama (http://localhost:11434)", "ollama"),
-					).
-					Value(&aiProvider),
+					Title("After scaffolding").
+					Options(openOpts...).
+					Value(&openTarget),
 			),
 		)
 		if err := form.Run(); err != nil {
 			return err
 		}
+		opts.Starter = (starterMode == "starter")
+		if clean := sanitizeHandle(opts.Author); clean != "" {
+			opts.Author = clean
+		} else {
+			opts.Author = "yourname"
+		}
 	}
 
 	fmt.Println(title.Render("PLUGIN SCAFFOLD GENERATOR"))
-	if pluginAIFlag {
-		fmt.Printf("  Scaffolding provider for %s (%s, assistant: %s)\n", displayName, targetVector, aiProvider)
-	}
 	fmt.Println()
 
 	dir := pluginName
@@ -183,15 +246,16 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
-	// Generate the core skeleton files using Go templates.
-	if err := renderPluginTemplate(displayName, dir); err != nil {
+	kitFiles, err := renderPluginKitFiles(opts, dir)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("  %s %s\n", ok.Render("✓"), "main.go")
-	fmt.Printf("  %s %s\n", ok.Render("✓"), "README.md")
+	for _, f := range kitFiles {
+		fmt.Printf("  %s %s\n", ok.Render("✓"), f)
+	}
 
 	// go.mod — plugins depend on the SDK and go-plugin, never on the core.
-	goMod := fmt.Sprintf(`module github.com/yourname/%s
+	goMod := fmt.Sprintf(`module github.com/%s/%s
 
 go 1.26
 
@@ -199,18 +263,21 @@ require (
 	github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0
 	github.com/hashicorp/go-plugin v1.7.0
 )
-`, pluginName)
+`, opts.Author, pluginName)
 
 	// Makefile
 	makefile := fmt.Sprintf(`BINARY = %s
 
-.PHONY: build test install clean
+.PHONY: build test dev install clean
 
 build:
 	go build -o $(BINARY) .
 
 test:
 	go test -v ./...
+
+dev:
+	cs plugin dev
 
 install: build
 	mkdir -p ~/.cloudslash/plugins/%s
@@ -223,15 +290,16 @@ clean:
 	// manifest.yaml — used by `cs plugin publish` and `cs plugin verify`
 	manifestYAML := fmt.Sprintf(`name: %s
 version: 0.1.0
-type: universal
-description: "%s universal plugin for CloudSlash"
-author: yourname
+type: provider
+description: %q
+author: %s
 license: Apache-2.0
-repository: https://github.com/yourname/%s
+repository: https://github.com/%s/%s
 tags:
   - %s
+  - %s
 cloudslash_min_version: "2.0.0"
-`, name, displayName, pluginName, name)
+`, name, opts.Description, opts.Author, opts.Author, pluginName, name, opts.Category)
 
 	// plugin.json — manifest v2, the npm-style distribution manifest.
 	// `cs plugin publish --version=v0.1.0` automatically fills real SHA-256 digests and uploads all 4 platforms.
@@ -240,53 +308,75 @@ cloudslash_min_version: "2.0.0"
   "name": %q,
   "version": "0.1.0",
   "type": "provider",
-  "description": "%s universal plugin for CloudSlash",
-  "author": { "name": "yourname" },
-  "tags": [%q],
+  "description": %q,
+  "author": { "name": %q },
+  "tags": [%q, %q],
   "capabilities": { "discovery": true, "remediation": true },
   "cloudslash_min_version": "2.0.0",
   "entrypoints": {
     "binary": { "command": %q, "protocol": "grpc+goplugin" }
   },
   "assets": [
-    { "platform": "linux/amd64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_linux_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-    { "platform": "linux/arm64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_linux_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-    { "platform": "darwin/amd64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_darwin_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-    { "platform": "darwin/arm64", "url": "https://github.com/yourname/%s/releases/download/v0.1.0/%s_darwin_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
+    { "platform": "linux/amd64", "url": "https://github.com/%s/%s/releases/download/v0.1.0/%s_linux_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "linux/arm64", "url": "https://github.com/%s/%s/releases/download/v0.1.0/%s_linux_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "darwin/amd64", "url": "https://github.com/%s/%s/releases/download/v0.1.0/%s_darwin_amd64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
+    { "platform": "darwin/arm64", "url": "https://github.com/%s/%s/releases/download/v0.1.0/%s_darwin_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
   ]
 }
-`, name, displayName, name, pluginName,
-		pluginName, pluginName,
-		pluginName, pluginName,
-		pluginName, pluginName,
-		pluginName, pluginName,
+`, name, opts.Description, opts.Author, name, opts.Category, pluginName,
+		opts.Author, pluginName, pluginName,
+		opts.Author, pluginName, pluginName,
+		opts.Author, pluginName, pluginName,
+		opts.Author, pluginName, pluginName,
 	)
 
 	// Write static utility files for compilation and dependencies.
-	files := map[string]string{
-		"go.mod":        goMod,
-		"Makefile":      makefile,
-		"manifest.yaml": manifestYAML,
-		"plugin.json":   pluginJSON,
-	}
-
-	for filename, content := range files {
-		path := filepath.Join(dir, filename)
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-			return fmt.Errorf("failed to write %s: %w", filename, err)
+	for _, item := range []struct{ name, content string }{
+		{"go.mod", goMod},
+		{"Makefile", makefile},
+		{"manifest.yaml", manifestYAML},
+		{"plugin.json", pluginJSON},
+	} {
+		path := filepath.Join(dir, item.name)
+		if err := os.WriteFile(path, []byte(item.content), 0644); err != nil {
+			return fmt.Errorf("failed to write %s: %w", item.name, err)
 		}
-		fmt.Printf("  %s %s\n", ok.Render("✓"), filename)
+		fmt.Printf("  %s %s\n", ok.Render("✓"), item.name)
+	}
+
+	absDir, _ := filepath.Abs(dir)
+	fmt.Println()
+	fmt.Println(ok.Render("  Plugin scaffolded: " + absDir))
+
+	if autoInstall {
+		fmt.Println()
+		fmt.Println(title.Render("BUILDING & INSTALLING LOCALLY..."))
+		installDir, buildErr := buildAndInstallPluginDir(cmd.Context(), absDir)
+		if buildErr != nil {
+			fmt.Printf("  %s Auto-build skipped: %v\n", pubWarn.Render("⚠"), buildErr)
+			fmt.Println(dim.Render("  You can build manually anytime with: cd " + dir + " && cs plugin dev"))
+		} else {
+			fmt.Printf("  %s Installed live into %s\n", ok.Render("✓"), installDir)
+		}
+	}
+
+	if openTarget != "" && openTarget != "none" {
+		if openErr := openPluginDirectory(absDir, openTarget); openErr == nil {
+			fmt.Printf("  %s Opened folder (%s)\n", ok.Render("✓"), openTarget)
+		}
 	}
 
 	fmt.Println()
-	fmt.Println(ok.Render("  Plugin scaffolded: " + dir + "/"))
+	fmt.Println(accent.Render("  What's inside & how to build:"))
+	fmt.Println(dim.Render("    • Read AGENTS.md inside the folder — full CRN, SDK v1.0.0, S.A.U. & AI-assistant rules"))
+	fmt.Println(dim.Render("    • Edit main.go  — implement Scan() (and optional Remediate()/Unwind())"))
 	fmt.Println()
-	fmt.Println(dim.Render("  Next steps:"))
-	fmt.Println(dim.Render("    1. cd " + dir))
-	fmt.Println(dim.Render("    2. Implement Scan() (and optional Unwind()) in main.go"))
-	fmt.Println(dim.Render("    3. Run `cs plugin dev` to build and install into ~/.cloudslash/plugins/"))
-	fmt.Println(dim.Render("    4. Run `cs tui --allow-unsigned` (or `cs scan --allow-unsigned`) to see your resources live"))
-	fmt.Println(dim.Render("    5. Run `cs plugin publish --version=v0.1.0` to cross-compile & release all 4 platforms"))
+	fmt.Println(accent.Render("  Commands:"))
+	fmt.Println(dim.Render("    cd " + dir))
+	fmt.Println(dim.Render("    go test -v ./...                   # run unit tests"))
+	fmt.Println(dim.Render("    cs plugin dev                      # rebuild & install into ~/.cloudslash/plugins/" + name + "/"))
+	fmt.Println(dim.Render("    cs tui --allow-unsigned            # see your plugin's nodes, waste & graph LIVE in the TUI"))
+	fmt.Println(dim.Render("    cs plugin publish --version=v0.1.0 # build all 4 platforms & publish a GitHub Release"))
 
 	return nil
 }
@@ -534,50 +624,64 @@ func main() {
 // pluginReadmeTmpl contains the developer instructions for a new plugin.
 const pluginReadmeTmpl = `# cloudslash-plugin-{{.NameLower}}
 
-CloudSlash provider plugin for {{.Name}}.
+CloudSlash provider plugin for **{{.Name}}** (Apache-2.0, built on ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0`" + `).
+
+> Tip: See **[AGENTS.md](./AGENTS.md)** for the full CRN grammar, SDK v1.0.0 proto reference, TUI property keys, and AI-assistant authoring rules.
+
+## Quickstart
+
+` + "```bash" + `
+go test -v ./...                       # run unit tests
+cs plugin dev                          # compile & install into ~/.cloudslash/plugins/{{.NameLower}}/
+cs tui --allow-unsigned                # inspect discovered resources, waste & topology live in the TUI
+cs scan --allow-unsigned --format=json # run headless JSON scan
+` + "```" + `
 
 ## Implement Scan
 
-Read provider settings from req.Config and discover resources. Send each batch
-through the gRPC stream. Return errors from cloud API calls and stream.Send.
-The generated Scan method returns an error until you implement it.
+Stream ` + "`pb.Node`" + `, ` + "`pb.Edge`" + `, and ` + "`pb.Finding`" + ` batches inside ` + "`Scan()`" + ` in ` + "`main.go`" + `:
 
 ` + "```go" + `
-node := &pb.Node{Crn: "crn:...", Cost: 42.0}
-return stream.Send(&pb.ScanResponse{Nodes: []*pb.Node{node}})
+crn := "crn:devi:{{.NameLower}}:us-east-1:compute:instance:default:node-01"
+props, _ := json.Marshal(map[string]any{
+    "name":             "node-01",
+    "region":           "us-east-1",
+    "is_waste":         true,
+    "monthly_cost_usd": 42.0,
+})
+return stream.Send(&pb.ScanResponse{
+    Nodes: []*pb.Node{
+        {Crn: crn, Properties: props, Cost: 42.0},
+    },
+    Findings: []*pb.Finding{
+        {
+            Crn: crn, IsWaste: true, RiskScore: 70,
+            Reason: "Idle for 14+ days", SuggestedAction: "stop",
+            ProjectedSavingsUsd: 42.0,
+        },
+    },
+})
 ` + "```" + `
-
-## Build and verify
-
-` + "```bash" + `
-make build    # compiles the plugin binary
-make install  # copies binary and plugin.json to ~/.cloudslash/plugins/{{.NameLower}}/
-` + "```" + `
-
-Install the binary into ~/.cloudslash/plugins/ (or your project's plugins/
-directory). Use the scan flag --allow-unsigned for local development until
-your release manifest has a trusted signature.
 
 ## Architecture
 
-This plugin uses HashiCorp go-plugin (the same framework Terraform uses) to
-communicate with the CloudSlash engine over gRPC.
-
-` + "```" + `
-Engine                           Plugin binary
+` + "```text" + `
+CloudSlash Core                  Plugin binary (child process)
   │  Handshake()  ──────────────►  │
-  │  Scan()       ──────────────►  │  provider discovery
-  │               ◄─ ScanResponse  │
+  │  Scan()       ──────────────►  │  provider discovery (read-only)
+  │               ◄─ ScanResponse  │  nodes + edges + findings
+  │  Remediate()  ──────────────►  │  optional S.A.U. reversible action
 ` + "```" + `
 
-See the [Plugin Development Guide](https://docs.cloudslash.dev/how-to/writing-custom-plugins/)
-for the full gRPC protocol specification.
+Full guide: https://docs.cloudslash.dev/building-plugins
 
-## Registry publishing
+## Publish & share (all 4 platforms)
 
-Update plugin.json with the real release asset URLs and SHA-256 hashes. Sign
-the manifest with the registry key before publishing. Users can install a
-community plugin directly from its repository with a github:owner/repo ref.
+` + "```bash" + `
+GITHUB_TOKEN=<token> cs plugin publish --version=v0.1.0
+` + "```" + `
+
+` + "`cs plugin publish`" + ` cross-compiles ` + "`darwin/linux`" + ` × ` + "`arm64/amd64`" + `, generates SHA-256 digests + v2 ` + "`plugin.json`" + `, and publishes a GitHub Release that anyone can install with ` + "`cs plugin install github:<owner>/cloudslash-plugin-{{.NameLower}}`" + `.
 `
 
 func runRegistrySearch(cmd *cobra.Command, args []string) error {

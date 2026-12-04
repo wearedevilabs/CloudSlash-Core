@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright 2024-2026 CloudSlash Contributors
+
+package commands
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"text/template"
+	"time"
+)
+
+type pluginScaffoldOptions struct {
+	Name        string // e.g. "Omg"
+	StructName  string // e.g. "Omg"
+	NameLower   string // e.g. "omg"
+	RepoName    string // e.g. "cloudslash-plugin-omg"
+	Author      string // GitHub handle / org
+	Category    string // cloud, database, k8s, saas, custom
+	Description string
+	Starter     bool // true = working sample Scan() out of the box
+}
+
+func isInteractiveTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
+// detectDefaultAuthor returns a clean GitHub-safe handle from git/gh config,
+// falling back to "yourname".
+func detectDefaultAuthor() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+
+	for _, args := range [][]string{
+		{"git", "config", "--get", "github.user"},
+		{"git", "config", "--get", "user.name"},
+	} {
+		out, err := exec.CommandContext(ctx, args[0], args[1:]...).Output()
+		if err == nil {
+			clean := sanitizeHandle(string(out))
+			if clean != "" {
+				return clean
+			}
+		}
+	}
+	return "yourname"
+}
+
+var nonHandleCharRe = regexp.MustCompile(`[^a-zA-Z0-9-]+`)
+
+func sanitizeHandle(s string) string {
+	s = strings.TrimSpace(s)
+	s = nonHandleCharRe.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	return s
+}
+
+func openPluginDirectory(dir, target string) error {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		absDir = dir
+	}
+	switch target {
+	case "", "none":
+		return nil
+	case "cursor":
+		return exec.Command("cursor", absDir).Start()
+	case "code":
+		return exec.Command("code", absDir).Start()
+	case "finder", "files":
+		switch runtime.GOOS {
+		case "darwin":
+			return exec.Command("open", absDir).Start()
+		case "linux":
+			return exec.Command("xdg-open", absDir).Start()
+		case "windows":
+			return exec.Command("explorer", absDir).Start()
+		}
+	}
+	return nil
+}
+
+func buildAndInstallPluginDir(ctx context.Context, dir string) (string, error) {
+	origDir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chdir(dir); err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Chdir(origDir) }()
+
+	mf, err := loadPublishManifest()
+	if err != nil {
+		return "", err
+	}
+	binName := fmt.Sprintf("cloudslash-plugin-%s", mf.Name)
+
+	tidyCmd := exec.CommandContext(ctx, "go", "mod", "tidy")
+	tidyCmd.Stdout = os.Stdout
+	tidyCmd.Stderr = os.Stderr
+	if err := tidyCmd.Run(); err != nil {
+		return "", fmt.Errorf("go mod tidy failed: %w", err)
+	}
+
+	buildCmd := exec.CommandContext(ctx, "go", "build", "-o", binName, ".")
+	buildCmd.Stdout = os.Stdout
+	buildCmd.Stderr = os.Stderr
+	if err := buildCmd.Run(); err != nil {
+		return "", fmt.Errorf("go build failed: %w", err)
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	installDir := filepath.Join(home, ".cloudslash", "plugins", mf.Name)
+	if err := os.MkdirAll(installDir, 0o755); err != nil {
+		return "", err
+	}
+
+	binBytes, err := os.ReadFile(binName)
+	if err != nil {
+		return "", err
+	}
+	destBin := filepath.Join(installDir, binName)
+	if err := os.WriteFile(destBin, binBytes, 0o755); err != nil {
+		return "", err
+	}
+	if pjBytes, err := os.ReadFile("plugin.json"); err == nil {
+		_ = os.WriteFile(filepath.Join(installDir, "plugin.json"), pjBytes, 0o644)
+	}
+	return installDir, nil
+}
+
+func renderPluginKitFiles(opts pluginScaffoldOptions, outputDir string) ([]string, error) {
+	mainTmpl := pluginMainTmpl
+	if opts.Starter {
+		mainTmpl = pluginStarterMainTmpl
+	}
+
+	specs := []struct {
+		name string
+		tmpl string
+		data any
+	}{
+		{name: "main.go", tmpl: mainTmpl, data: pluginData{Name: opts.Name, StructName: opts.StructName, NameLower: opts.NameLower}},
+		{name: "main_test.go", tmpl: pluginTestTmpl, data: opts},
+		{name: "AGENTS.md", tmpl: pluginAgentsMDTmpl, data: opts},
+		{name: "README.md", tmpl: pluginReadmeTmpl, data: opts},
+	}
+
+	var written []string
+	for _, spec := range specs {
+		t, err := template.New(spec.name).Parse(spec.tmpl)
+		if err != nil {
+			return nil, fmt.Errorf("renderPluginKitFiles: parse %q: %w", spec.name, err)
+		}
+		var buf bytes.Buffer
+		if err := t.Execute(&buf, spec.data); err != nil {
+			return nil, fmt.Errorf("renderPluginKitFiles: execute %q: %w", spec.name, err)
+		}
+		dest := filepath.Join(outputDir, spec.name)
+		if err := os.WriteFile(dest, buf.Bytes(), 0o644); err != nil {
+			return nil, fmt.Errorf("renderPluginKitFiles: write %s: %w", dest, err)
+		}
+		written = append(written, spec.name)
+	}
+	return written, nil
+}
+
+// pluginStarterMainTmpl streams 2 realistic starter nodes + 1 waste finding + 1 edge
+// so developers can immediately run `cs plugin dev && cs tui --allow-unsigned` and see
+// their plugin live before swapping in their real API client.
+const pluginStarterMainTmpl = `// Code generated by cloudslash plugin create --starter.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
+	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/hashicorp/go-plugin"
+)
+
+// {{.StructName}}Provider implements the CloudSlash universal gRPC provider & remediator interfaces.
+type {{.StructName}}Provider struct {
+	pb.UnimplementedProviderServer
+	pb.UnimplementedRemediatorServer
+}
+
+func (p *{{.StructName}}Provider) Handshake(_ context.Context, req *pb.HandshakeRequest) (*pb.HandshakeResponse, error) {
+	compatible := req != nil && req.CoreVersion != ""
+	return &pb.HandshakeResponse{Compatible: compatible, PluginVersion: "0.1.0", Message: "{{.Name}} plugin ready"}, nil
+}
+
+func (p *{{.StructName}}Provider) GetMetadata(_ context.Context, _ *pb.GetMetadataRequest) (*pb.GetMetadataResponse, error) {
+	return &pb.GetMetadataResponse{
+		PluginName:    "cloudslash-plugin-{{.NameLower}}",
+		PluginVersion: "0.1.0",
+		ProviderName:  "{{.Name}}",
+		Capabilities: []*pb.Capability{
+			{Name: "discovery", Version: "1.0.0", Available: true},
+			{Name: "remediation", Version: "1.0.0", Available: true},
+		},
+	}, nil
+}
+
+// 1. Scan discovers entities, dependency edges, and waste findings and streams them to CloudSlash Core.
+// Replace the starter items below with your real API calls. See AGENTS.md for all CRN & property rules.
+func (p *{{.StructName}}Provider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error {
+	_ = req
+
+	activeCRN := "crn:devi:{{.NameLower}}:us-east-1:compute:service:default:api-gateway"
+	activeProps, _ := json.Marshal(map[string]any{
+		"name":             "api-gateway",
+		"region":           "us-east-1",
+		"state":            "running",
+		"monthly_cost_usd": 120.0,
+		"source_note":      "starter sample — replace in main.go",
+	})
+
+	orphanCRN := "crn:devi:{{.NameLower}}:us-east-1:storage:volume:default:unattached-vol-01"
+	orphanProps, _ := json.Marshal(map[string]any{
+		"name":             "unattached-vol-01",
+		"region":           "us-east-1",
+		"state":            "available",
+		"is_waste":         true,
+		"monthly_cost_usd": 48.0,
+		"source_note":      "starter sample — replace in main.go",
+	})
+
+	return stream.Send(&pb.ScanResponse{
+		Nodes: []*pb.Node{
+			{Crn: activeCRN, Properties: activeProps, Cost: 120.0},
+			{Crn: orphanCRN, Properties: orphanProps, Cost: 48.0},
+		},
+		Edges: []*pb.Edge{
+			{SourceCrn: activeCRN, TargetCrn: orphanCRN, Relation: "PreviouslyMounted"},
+		},
+		Findings: []*pb.Finding{
+			{
+				Crn:                 orphanCRN,
+				IsWaste:             true,
+				RiskScore:           75,
+				Reason:              "Unattached starter volume (replace with real {{.Name}} heuristic)",
+				SuggestedAction:     "delete",
+				ProjectedSavingsUsd: 48.0,
+			},
+		},
+	})
+}
+
+// 2. Unwind captures the S.A.U. State Capsule so any optimization or cleanup is 100% reversible.
+func (p *{{.StructName}}Provider) Unwind(crn string, properties map[string]string) (map[string]string, error) {
+	capsule := map[string]string{"crn": crn, "sau_capsule": "v1"}
+	for k, v := range properties {
+		capsule[k] = v
+	}
+	return capsule, nil
+}
+
+// CheckReversibility tells S.A.U. whether this specific entity is safe to quarantine/unwind.
+func (p *{{.StructName}}Provider) CheckReversibility(_ context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
+	if req == nil || req.Crn == "" {
+		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
+	}
+	return &pb.ReversibilityProof{Safe: true, Reason: "verified reversible by {{.Name}} plugin"}, nil
+}
+
+// ApplyQuarantine executes the S.A.U. quarantine transition and returns the State Capsule manifest.
+func (p *{{.StructName}}Provider) ApplyQuarantine(_ context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
+	if req == nil || req.Crn == "" {
+		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
+	}
+	manifest, err := p.Unwind(req.Crn, req.Properties)
+	if err != nil {
+		return &pb.QuarantineResponse{Success: false}, err
+	}
+	return &pb.QuarantineResponse{
+		Success:  true,
+		Manifest: manifest,
+	}, nil
+}
+
+// Remediate executes (or dry-runs) a reviewed action such as stop, start, or delete on a target CRN.
+func (p *{{.StructName}}Provider) Remediate(_ context.Context, req *pb.RemediateRequest) (*pb.RemediateResponse, error) {
+	if req == nil || req.Crn == "" {
+		return &pb.RemediateResponse{Success: false, Error: "missing CRN"}, nil
+	}
+	if req.DryRun {
+		return &pb.RemediateResponse{Success: true, Status: "dry-run verified"}, nil
+	}
+	return &pb.RemediateResponse{
+		Success: false,
+		Error:   "{{.NameLower}} live remediation is not implemented yet",
+	}, nil
+}
+
+func main() {
+	impl := &{{.StructName}}Provider{}
+	plugin.Serve(&plugin.ServeConfig{
+		HandshakeConfig: shared.Handshake,
+		Plugins: map[string]plugin.Plugin{
+			"provider":   &shared.ProviderPlugin{Impl: impl},
+			"remediator": &shared.RemediatorPlugin{Impl: impl},
+		},
+		GRPCServer: plugin.DefaultGRPCServer,
+	})
+}
+`
+
+const pluginTestTmpl = `package main
+
+import (
+	"context"
+	"testing"
+
+	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+)
+
+func Test{{.StructName}}HandshakeAndMetadata(t *testing.T) {
+	p := &{{.StructName}}Provider{}
+
+	hs, err := p.Handshake(context.Background(), &pb.HandshakeRequest{CoreVersion: "v2.3.4"})
+	if err != nil || !hs.Compatible {
+		t.Fatalf("Handshake failed: resp=%+v err=%v", hs, err)
+	}
+
+	meta, err := p.GetMetadata(context.Background(), &pb.GetMetadataRequest{})
+	if err != nil || meta.PluginName != "{{.RepoName}}" {
+		t.Fatalf("GetMetadata unexpected: resp=%+v err=%v", meta, err)
+	}
+
+	proof, err := p.CheckReversibility(context.Background(), &pb.ReversibilityRequest{
+		Crn: "crn:devi:{{.NameLower}}:us-east-1:compute:node:default:test-1",
+	})
+	if err != nil || !proof.Safe {
+		t.Fatalf("CheckReversibility failed: proof=%+v err=%v", proof, err)
+	}
+}
+`
+
+const pluginAgentsMDTmpl = `# CloudSlash Plugin Authoring Guide — {{.RepoName}}
+
+> This file is designed for both **humans** and **AI coding assistants** (Cursor, Claude Code, Antigravity, Codex).
+> Open this folder in your editor and ask: *"Implement Scan() for <your platform> following AGENTS.md"*.
+
+## Quick Command Loop
+
+` + "```bash" + `
+go test -v ./...                      # 1. Run plugin unit tests
+cs plugin dev                         # 2. Build & install into ~/.cloudslash/plugins/{{.NameLower}}/
+cs tui --allow-unsigned               # 3. Inspect discovered nodes, waste & graph live in the 7-tab TUI
+cs scan --allow-unsigned --format=json # 4. Run a headless JSON scan
+cs plugin publish --version=v0.1.0    # 5. Cross-compile all 4 OS/arch targets & publish GitHub Release
+` + "```" + `
+
+## How CloudSlash Core Calls Your Plugin
+
+CloudSlash Core is **100% SDK-free**. It spawns this binary as an isolated child process over local gRPC using HashiCorp ` + "`go-plugin`" + ` (the same protocol as Terraform providers), pinned to ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0`" + ` (Apache-2.0 — zero AGPL obligations on your plugin).
+
+### 1. Canonical CRN Format (Required)
+
+Every resource MUST have a unique CloudSlash Resource Name (CRN):
+
+` + "```text" + `
+crn:devi:{{.NameLower}}:<region-or-scope>:<service>:<kind>:<account-or-namespace>:<resource-id>
+` + "```" + `
+
+Examples:
+- ` + "`crn:devi:{{.NameLower}}:us-east-1:compute:instance:prod:srv-01`" + `
+- ` + "`crn:devi:{{.NameLower}}:global:storage:bucket:acct-1:archive-logs`" + `
+
+### 2. SDK v1.0.0 Proto Contracts (` + "`pb`" + ` = ` + "`github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto`" + `)
+
+Stream batches in ` + "`Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error`" + ` via ` + "`stream.Send(&pb.ScanResponse{...})`" + `:
+
+- **` + "`pb.Node`" + `**:
+  - ` + "`Crn string`" + ` — Canonical CRN
+  - ` + "`Properties []byte`" + ` — JSON-encoded map of resource metadata
+  - ` + "`Cost float64`" + ` — Estimated monthly USD cost
+- **` + "`pb.Edge`" + `**:
+  - ` + "`SourceCrn string`" + `, ` + "`TargetCrn string`" + `, ` + "`Relation string`" + ` (e.g. ` + "`AttachedTo`" + `, ` + "`DependsOn`" + `, ` + "`RoutesTo`" + `)
+- **` + "`pb.Finding`" + `**:
+  - ` + "`Crn string`" + `, ` + "`IsWaste bool`" + `, ` + "`RiskScore int32`" + ` (0–100)
+  - ` + "`Reason string`" + `, ` + "`SuggestedAction string`" + ` (` + "`delete`" + `, ` + "`stop`" + `, ` + "`shrink`" + `, ` + "`reclaim`" + `)
+  - ` + "`ProjectedSavingsUsd float64`" + `
+
+### 3. Standard JSON ` + "`Properties`" + ` Keys (Auto-Wired to All 7 TUI Tabs)
+
+| Key | Type | Effect in CloudSlash TUI & Horizon |
+|-----|------|------------------------------------|
+| ` + "`name`" + ` | string | Human-readable label in Overview & Resources tree |
+| ` + "`region`" + ` | string | Regional carbon intensity (ISO/IEC 21031 SCI) & grouping |
+| ` + "`state`" + ` | string | ` + "`\"available\"`" + ` marks unattached/orphaned resources as ` + "`DELETE`" + ` candidates |
+| ` + "`is_waste`" + ` | bool | Surfaces the node in Tab 3 (Waste) and local S.A.U. remediation plans |
+| ` + "`monthly_cost_usd`" + ` | float64 | Monthly spend & savings projections |
+| ` + "`data_classification`" + ` | string | ` + "`\"PII\"`" + ` triggers a hard ` + "`BLOCK`" + ` safety verdict in S.A.U. |
+| ` + "`lifecycle`" + ` | string | ` + "`\"spot\"`" + ` flags volatility risk |
+
+### 4. Safety Rules for Plugins
+
+1. **Read-only by default**: ` + "`Scan()`" + ` must NEVER mutate resources. Read credentials from standard environment variables (never hardcode secrets or log tokens to stdout, because stdout is reserved for the gRPC handshake — log only to stderr or ` + "`hclog`" + `).
+2. **Reversible remediation (S.A.U.)**: Implement ` + "`Remediate()`" + ` with ` + "`req.DryRun`" + ` preflight support and capture rollback state in ` + "`Unwind()`" + ` / ` + "`ApplyQuarantine()`" + `.
+3. **Never write to ` + "`os.Stdout`" + `**: ` + "`go-plugin`" + ` uses stdout for the gRPC handshake protocol. Always log diagnostics to ` + "`os.Stderr`" + `.
+
+## Distribution & Sharing
+
+When your plugin is ready:
+
+` + "```bash" + `
+git init && git add . && git commit -m "Initial {{.Name}} plugin"
+# Push to https://github.com/{{.Author}}/{{.RepoName}}
+GITHUB_TOKEN=<your-token> cs plugin publish --version=v0.1.0
+` + "```" + `
+
+` + "`cs plugin publish`" + ` automatically cross-compiles ` + "`darwin/arm64`" + `, ` + "`darwin/amd64`" + `, ` + "`linux/arm64`" + `, and ` + "`linux/amd64`" + `, writes SHA-256 checksums + v2 ` + "`plugin.json`" + `, and uploads them to GitHub Releases. Anyone can then install your plugin immediately:
+
+` + "```bash" + `
+cs plugin install github:{{.Author}}/{{.RepoName}}
+` + "```" + `
+
+Full docs: https://docs.cloudslash.dev/building-plugins
+`
