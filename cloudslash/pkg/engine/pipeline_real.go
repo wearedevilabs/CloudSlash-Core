@@ -84,8 +84,15 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 		}
 	}
 
-	// Initialize Temporal Store (BadgerDB)
+	// Initialize Temporal Store (BadgerDB) in $CLOUDSLASH_HOME/data or ~/.cloudslash/data
+	// so scans never pollute arbitrary working directories with a stray .cloudslash/ folder.
 	storePath := ".cloudslash/data"
+	if envHome := strings.TrimSpace(os.Getenv("CLOUDSLASH_HOME")); envHome != "" {
+		storePath = filepath.Join(envHome, "data")
+	} else if homeDir, hErr := os.UserHomeDir(); hErr == nil && homeDir != "" {
+		storePath = filepath.Join(homeDir, ".cloudslash", "data")
+	}
+	_ = os.MkdirAll(filepath.Dir(storePath), 0o755)
 	ts, err := temporal.NewBadgerStore(storePath)
 	if err != nil {
 		e.Logger.Warn("Failed to initialize Temporal Store (BadgerDB). History will not be saved.", "error", err)

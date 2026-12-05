@@ -170,10 +170,16 @@ func DiscoverAll() []DiscoveredPlugin {
 		}
 	}
 
-	// 1. Local dev: ./plugins/
+	// 0. Explicit $CLOUDSLASH_HOME/plugins (if configured)
+	if envHome := strings.TrimSpace(os.Getenv("CLOUDSLASH_HOME")); envHome != "" {
+		scanDir(filepath.Join(envHome, "plugins"))
+	}
+
+	// 1. Local dev & project-scoped installs: ./plugins/, ./bin/plugins/, ./.cloudslash/plugins/
 	if cwd, err := os.Getwd(); err == nil {
 		scanDir(filepath.Join(cwd, "plugins"))
 		scanDir(filepath.Join(cwd, "bin", "plugins"))
+		scanDir(filepath.Join(cwd, ".cloudslash", "plugins"))
 	}
 
 	// 2. User install: ~/.cloudslash/plugins/ (supports both flat and directory bundles)
