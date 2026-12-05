@@ -29,6 +29,8 @@ const (
 	ActionPurge ActionKind = "purge"
 	// ActionQuarantine records a resource being isolated from the network.
 	ActionQuarantine ActionKind = "quarantine"
+	// ActionRestore records a S.A.U. rollback/reversal of a prior intervention.
+	ActionRestore ActionKind = "restore"
 )
 
 // Outcome is the result of an audited action.

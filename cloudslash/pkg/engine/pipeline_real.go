@@ -395,10 +395,20 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 			if c, ok := resource.CanonicalType(provider, n.TypeStr()); ok {
 				canonical = c
 			}
-			if canonical == resource.InternetGateway && igwID == "" {
+			isIGW := canonical == resource.InternetGateway
+			isDB := canonical == resource.ManagedDatabase
+			for _, tr := range n.Traits {
+				switch strings.ToLower(tr) {
+				case "trait:internet-gateway", "trait:gateway":
+					isIGW = true
+				case "trait:database":
+					isDB = true
+				}
+			}
+			if isIGW && igwID == "" {
 				igwID = n.CRN.String()
 			}
-			if canonical == resource.ManagedDatabase && dbID == "" {
+			if isDB && dbID == "" {
 				dbID = n.CRN.String()
 			}
 			if igwID != "" && dbID != "" {
@@ -584,9 +594,6 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 	}
 	if e.config.SubscriptionID != "" {
 		scanConfig["subscription_id"] = e.config.SubscriptionID
-	}
-	if prof := strings.TrimSpace(os.Getenv("AWS_PROFILE")); prof != "" {
-		scanConfig["profile"] = prof
 	}
 
 	stream, err := provider.Scan(ctx, scanConfig)

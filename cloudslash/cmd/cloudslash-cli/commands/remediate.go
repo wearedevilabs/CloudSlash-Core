@@ -29,6 +29,7 @@ import (
 	engineplugin "github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/audit"
+	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/capsule"
 	"github.com/DrSkyle/cloudslash/v2/pkg/telemetry"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
@@ -40,8 +41,9 @@ var (
 	remediateAPIURL        string
 	remediateDryRun        bool
 	remediateForce         bool
-	remediateAuto          bool
-	remediateAllowUnsigned bool
+	remediateAuto              bool
+	remediateAllowUnsigned     bool
+	remediateRollbackOnFailure bool
 )
 
 const remediateDescription = `Review a Horizon-signed core plan or use the legacy local remediation path.
@@ -72,6 +74,7 @@ func init() {
 	RemediateCmd.Flags().BoolVar(&remediateForce, "force", false, "Skip confirmation prompt")
 	RemediateCmd.Flags().BoolVar(&remediateAuto, "auto", false, "Scan, generate a plan from live findings, and execute it")
 	RemediateCmd.Flags().BoolVar(&remediateAllowUnsigned, "allow-unsigned", false, "Allow an unsigned local provider plugin (review its source before use)")
+	RemediateCmd.Flags().BoolVar(&remediateRollbackOnFailure, "rollback-on-failure", true, "Automatically unwind earlier actions in LIFO order via their S.A.U. state capsules if a later action fails")
 }
 
 func runRemediate(cmd *cobra.Command, args []string) error {
@@ -239,7 +242,7 @@ func runRemediate(cmd *cobra.Command, args []string) error {
 	if remediateDryRun {
 		failures := 0
 		for i, act := range plan.Actions {
-			success, message, err := callActionRemediator(cmd.Context(), act, true)
+			success, message, _, err := callActionRemediator(cmd.Context(), act, true)
 			if err != nil {
 				fmt.Printf("  %d/%d %s %s: ✗ %v\n", i+1, n, act.Action, act.CRN, err)
 				failures++
@@ -258,7 +261,7 @@ func runRemediate(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	for _, act := range plan.Actions {
-		ready, reason, err := callActionRemediator(cmd.Context(), act, true)
+		ready, reason, _, err := callActionRemediator(cmd.Context(), act, true)
 		if err != nil {
 			return fmt.Errorf("preflight %s %s: %w", act.Action, act.CRN, err)
 		}
@@ -292,6 +295,12 @@ func runRemediate(cmd *cobra.Command, args []string) error {
 	}
 	defer auditLogger.Store().Close()
 
+	capsuleStore, capErr := capsule.OpenDefault()
+	if capErr != nil {
+		fmt.Printf("  ⚠ S.A.U. capsule store unavailable (%v); continuing with audit ledger only\n", capErr)
+	}
+
+	var executedCapsules []capsule.Capsule
 	succeeded, failed, auditFailures := 0, 0, 0
 	for i, act := range plan.Actions {
 		fmt.Printf("Executing action %d/%d: %s %s...\n", i+1, n, act.Action, act.CRN)
@@ -304,7 +313,7 @@ func runRemediate(cmd *cobra.Command, args []string) error {
 			"provider mutation requested", map[string]any{"plan_id": plan.PlanID, "action": act.Action}); err != nil {
 			return fmt.Errorf("audit intent failed after %d executed actions; remaining actions were not attempted: %w", succeeded, err)
 		}
-		success, message, err := callActionRemediator(cmd.Context(), act, false)
+		success, message, snapshot, err := callActionRemediator(cmd.Context(), act, false)
 		if err != nil || !success {
 			telemetry.CountRemediation(false)
 			failed++
@@ -316,14 +325,53 @@ func runRemediate(cmd *cobra.Command, args []string) error {
 				"provider mutation did not report success; inspect resource before retry", map[string]any{"plan_id": plan.PlanID, "action": act.Action}); logErr != nil {
 				return fmt.Errorf("provider action failed and audit outcome could not be recorded; no further actions attempted: %w", logErr)
 			}
+			if remediateRollbackOnFailure && len(executedCapsules) > 0 {
+				fmt.Printf("\n  ↺ S.A.U. Saga Rollback triggered: unwinding %d prior action(s) in reverse LIFO order...\n", len(executedCapsules))
+				rbErr := executeCapsulesRollback(context.Background(), executedCapsules, capsuleStore, auditLogger, remediateAllowUnsigned, false)
+				if rbErr != nil {
+					return fmt.Errorf("action %d failed (%s) and automatic rollback had errors: %w", i+1, message, rbErr)
+				}
+				return fmt.Errorf("action %d failed (%s); all %d prior action(s) were automatically rolled back", i+1, message, len(executedCapsules))
+			}
 			continue
 		}
 		telemetry.CountRemediation(true)
 		succeeded++
 
+		parsedCRN, _ := sdkcrn.Parse(act.CRN)
+		capRecord := capsule.Capsule{
+			ID:             capsule.NewID(),
+			PlanID:         plan.PlanID,
+			Seq:            i + 1,
+			CRN:            act.CRN,
+			Provider:       strings.ToLower(parsedCRN.Provider),
+			Action:         act.Action,
+			RollbackAction: capsule.DefaultRollbackVerb(act.Action, snapshot),
+			Snapshot:       snapshot,
+			Status:         "applied",
+			ExecutedBy:     executor,
+			ExecutedAt:     time.Now().UTC(),
+		}
+		if capsuleStore != nil {
+			if err := capsuleStore.Save(capRecord); err != nil {
+				fmt.Printf("  ⚠ failed to save S.A.U. state capsule: %v\n", err)
+			}
+		}
+		executedCapsules = append(executedCapsules, capRecord)
+
+		meta := map[string]any{
+			"plan_id":         plan.PlanID,
+			"action":          act.Action,
+			"rollback_action": capRecord.RollbackAction,
+			"capsule_id":      capRecord.ID,
+			"savings_usd":     act.EstCostSavingsUSD,
+			"reason":          act.Reason,
+		}
+		if len(snapshot) > 0 {
+			meta["snapshot"] = snapshot
+		}
 		if _, logErr := auditLogger.Log(context.Background(), actionKind, act.CRN, audit.OutcomeSuccess,
-			fmt.Sprintf("plan %s action %s executed by %s", plan.PlanID, act.Action, executor),
-			map[string]any{"plan_id": plan.PlanID, "action": act.Action, "savings_usd": act.EstCostSavingsUSD, "reason": act.Reason}); logErr != nil {
+			fmt.Sprintf("plan %s action %s executed by %s", plan.PlanID, act.Action, executor), meta); logErr != nil {
 			return fmt.Errorf("action executed but local audit outcome failed; no further actions attempted: %w", logErr)
 		}
 
@@ -335,7 +383,7 @@ func runRemediate(cmd *cobra.Command, args []string) error {
 		}
 
 		ok := lipgloss.NewStyle().Foreground(lipgloss.Color("#A8E6CF")).Bold(true)
-		fmt.Printf("%s Executed: %s\n", ok.Render("✓"), act.CRN)
+		fmt.Printf("%s Executed: %s (capsule: %s)\n", ok.Render("✓"), act.CRN, capRecord.ID)
 	}
 
 	// --- 7. Final summary ---
@@ -382,33 +430,43 @@ func reviewSignedCorePlan(raw []byte) error {
 	return errors.New("signed core plan execution is unavailable until plan-level S.A.U. and verified compensation are implemented; use --dry-run to review")
 }
 
-func callActionRemediator(ctx context.Context, action remediation.Action, dryRun bool) (bool, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Minute)
+func callActionRemediator(ctx context.Context, action remediation.Action, dryRun bool) (bool, string, map[string]string, error) {
+	return callPluginVerb(ctx, action.CRN, action.Action, map[string]string{}, remediateAllowUnsigned, dryRun)
+}
+
+// callPluginVerb is the cloud-agnostic bridge to any installed provider plugin's
+// Remediator RPC, passing opaque properties (or a saved S.A.U. State Capsule on
+// rollback) and returning the plugin's resulting Snapshot state capsule.
+func callPluginVerb(ctx context.Context, crnStr, verb string, props map[string]string, allowUnsigned, dryRun bool) (bool, string, map[string]string, error) {
+	callCtx, cancel := context.WithTimeout(ctx, 12*time.Minute)
 	defer cancel()
-	resource, err := sdkcrn.Parse(action.CRN)
+	resource, err := sdkcrn.Parse(crnStr)
 	if err != nil {
-		return false, "", err
+		return false, "", nil, err
 	}
 	name := "cloudslash-plugin-" + strings.ToLower(resource.Provider)
 	path, err := engineplugin.FindPlugin(name)
 	if err != nil {
-		return false, "", err
+		return false, "", nil, err
 	}
-	config := engineplugin.DefaultPluginClientConfig()
-	config.AllowUnsigned = remediateAllowUnsigned
-	rem, client, err := engineplugin.LoadRemediatorWithConfig(path, config)
+	cfg := engineplugin.DefaultPluginClientConfig()
+	cfg.AllowUnsigned = allowUnsigned
+	rem, client, err := engineplugin.LoadRemediatorWithConfig(path, cfg)
 	if err != nil {
-		return false, "", err
+		return false, "", nil, err
 	}
 	defer client.Kill()
-	response, err := rem.Remediate(ctx, action.CRN, action.Action, map[string]string{}, dryRun)
+	if props == nil {
+		props = map[string]string{}
+	}
+	response, err := rem.Remediate(callCtx, crnStr, verb, props, dryRun)
 	if err != nil {
-		return false, "", err
+		return false, "", nil, err
 	}
 	if response == nil {
-		return false, "", errors.New("plugin returned no remediation response")
+		return false, "", nil, errors.New("plugin returned no remediation response")
 	}
-	return response.Success, response.Error, nil
+	return response.Success, response.Error, response.Snapshot, nil
 }
 
 func fetchPlanVerificationKey(apiURL string) (ed25519.PublicKey, error) {

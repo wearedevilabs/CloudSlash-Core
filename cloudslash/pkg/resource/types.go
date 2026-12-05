@@ -104,43 +104,6 @@ func init() {
 			canonicalByProvider[provider][rendered] = canonical
 		}
 	}
-	// Also map canonical CRN service/type pairs emitted by the AWS plugin so
-	// core reachability proofs, heuristics, and remediation recognize live
-	// CRN resource types directly.
-	awsCRNAliases := map[string]string{
-		"ec2/instance":         ComputeInstance,
-		"ec2/volume":           BlockStorageVolume,
-		"ec2/snapshot":         Snapshot,
-		"ec2/ami":              Image,
-		"ec2/vpc":              VirtualNetwork,
-		"ec2/subnet":           Subnet,
-		"ec2/security-group":   SecurityGroup,
-		"ec2/route-table":      RouteTable,
-		"ec2/internet-gateway": InternetGateway,
-		"ec2/nat-gateway":      NetworkGateway,
-		"ec2/eip":              NetworkAddress,
-		"elbv2/loadbalancer":   LoadBalancer,
-		"s3/bucket":            ObjectStorageBucket,
-		"rds/db-instance":      ManagedDatabase,
-		"rds/instance":         ManagedDatabase,
-		"rds/cluster":          ManagedDatabase,
-		"rds/snapshot":         Snapshot,
-		"dynamodb/table":       NoSQLTable,
-		"lambda/function":      ServerlessFunction,
-		"eks/cluster":          ContainerCluster,
-		"ecs/cluster":          ContainerCluster,
-		"ecs/service":          ContainerService,
-		"ecr/repository":       Repository,
-		"iam/role":             IdentityRole,
-		"iam/user":             IdentityUser,
-		"logs/log-group":       LogGroup,
-	}
-	if canonicalByProvider["aws"] == nil {
-		canonicalByProvider["aws"] = make(map[string]string, len(awsCRNAliases))
-	}
-	for alias, canonical := range awsCRNAliases {
-		canonicalByProvider["aws"][alias] = canonical
-	}
 }
 
 // CanonicalType returns the provider-neutral canonical identifier for a

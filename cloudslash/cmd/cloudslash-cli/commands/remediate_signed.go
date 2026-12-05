@@ -19,8 +19,8 @@ import (
 
 	sdkcrn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/core"
-	engineplugin "github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/audit"
+	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/capsule"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/planexec"
 )
 
@@ -45,9 +45,13 @@ func executeSignedV2Plan(ctx context.Context, raw []byte, publicKey ed25519.Publ
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
 	store := &planexec.FileStore{Dir: filepath.Join(home, ".cloudslash", "planexec")}
+	capStore, _ := capsule.OpenDefault()
 	adapter := &pluginPlanAdapter{
 		adapterID:     adapterID,
+		planID:        planID,
 		allowUnsigned: remediateAllowUnsigned,
+		capsuleStore:  capStore,
+		snapshots:     make(map[string]map[string]string),
 	}
 	authorizer := &cliPlanAuthorizer{force: remediateForce}
 
@@ -109,11 +113,15 @@ func (a *cliPlanAuthorizer) Authorize(_ context.Context, plan core.Plan, prepare
 }
 
 // pluginPlanAdapter bridges planexec.LocalAdapter to the installed provider
-// plugin's Remediator RPC, using dry-run preflight during Observe/Prepare and
-// live execution during Apply.
+// plugin's Remediator RPC, preserving opaque plugin Snapshot state capsules
+// across Apply -> Compensate and durable post-execution rollback.
 type pluginPlanAdapter struct {
 	adapterID     string
+	planID        string
 	allowUnsigned bool
+	capsuleStore  *capsule.Store
+	snapshots     map[string]map[string]string
+	seq           int
 }
 
 func (a *pluginPlanAdapter) ID() string { return a.adapterID }
@@ -122,7 +130,7 @@ func (a *pluginPlanAdapter) Observe(ctx context.Context, action core.PlanAction)
 	if action.Execution == nil {
 		return planexec.Observation{}, errors.New("missing execution contract")
 	}
-	ok, errMsg, err := a.callPlugin(ctx, action.CRN, action.Kind, true)
+	ok, errMsg, _, err := a.callPlugin(ctx, action.CRN, action.Kind, nil, true)
 	if err != nil {
 		return planexec.Observation{}, err
 	}
@@ -152,19 +160,46 @@ func (a *pluginPlanAdapter) Prepare(_ context.Context, action core.PlanAction, o
 }
 
 func (a *pluginPlanAdapter) Apply(ctx context.Context, action core.PlanAction, _ planexec.Prepared) error {
-	ok, errMsg, err := a.callPlugin(ctx, action.CRN, action.Kind, false)
+	ok, errMsg, snap, err := a.callPlugin(ctx, action.CRN, action.Kind, nil, false)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return fmt.Errorf("plugin apply failed: %s", errMsg)
 	}
+	if a.snapshots == nil {
+		a.snapshots = make(map[string]map[string]string)
+	}
+	if len(snap) > 0 {
+		a.snapshots[action.CRN] = snap
+	}
+	a.seq++
+	if a.capsuleStore != nil {
+		parsed, _ := sdkcrn.Parse(action.CRN)
+		rbVerb := action.RollbackKind
+		if rbVerb == "" {
+			rbVerb = capsule.DefaultRollbackVerb(action.Kind, snap)
+		}
+		_ = a.capsuleStore.Save(capsule.Capsule{
+			ID:             capsule.NewID(),
+			PlanID:         a.planID,
+			Seq:            a.seq,
+			CRN:            action.CRN,
+			Provider:       strings.ToLower(parsed.Provider),
+			Action:         action.Kind,
+			RollbackAction: rbVerb,
+			Snapshot:       snap,
+			Status:         "applied",
+			ExecutedBy:     currentUser(),
+			ExecutedAt:     time.Now().UTC(),
+		})
+	}
 	return nil
 }
 
 func (a *pluginPlanAdapter) VerifyApplied(ctx context.Context, action core.PlanAction, _ planexec.Prepared) error {
 	// Verify the target is reachable/acknowledged via plugin preflight check.
-	_, _, err := a.callPlugin(ctx, action.CRN, action.Kind, true)
+	_, _, _, err := a.callPlugin(ctx, action.CRN, action.Kind, nil, true)
 	return err
 }
 
@@ -172,7 +207,8 @@ func (a *pluginPlanAdapter) Compensate(ctx context.Context, action core.PlanActi
 	if action.RollbackKind == "" {
 		return errors.New("no rollback kind defined for compensation")
 	}
-	ok, errMsg, err := a.callPlugin(ctx, action.CRN, action.RollbackKind, false)
+	snap := a.snapshots[action.CRN]
+	ok, errMsg, _, err := a.callPlugin(ctx, action.CRN, action.RollbackKind, snap, false)
 	if err != nil {
 		return err
 	}
@@ -182,31 +218,6 @@ func (a *pluginPlanAdapter) Compensate(ctx context.Context, action core.PlanActi
 	return nil
 }
 
-func (a *pluginPlanAdapter) callPlugin(ctx context.Context, crnStr, verb string, dryRun bool) (bool, string, error) {
-	callCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-	resource, err := sdkcrn.Parse(crnStr)
-	if err != nil {
-		return false, "", err
-	}
-	name := "cloudslash-plugin-" + strings.ToLower(resource.Provider)
-	path, err := engineplugin.FindPlugin(name)
-	if err != nil {
-		return false, "", err
-	}
-	cfg := engineplugin.DefaultPluginClientConfig()
-	cfg.AllowUnsigned = a.allowUnsigned
-	rem, client, err := engineplugin.LoadRemediatorWithConfig(path, cfg)
-	if err != nil {
-		return false, "", err
-	}
-	defer client.Kill()
-	resp, err := rem.Remediate(callCtx, crnStr, verb, map[string]string{}, dryRun)
-	if err != nil {
-		return false, "", err
-	}
-	if resp == nil {
-		return false, "", errors.New("plugin returned no remediation response")
-	}
-	return resp.Success, resp.Error, nil
+func (a *pluginPlanAdapter) callPlugin(ctx context.Context, crnStr, verb string, props map[string]string, dryRun bool) (bool, string, map[string]string, error) {
+	return callPluginVerb(ctx, crnStr, verb, props, a.allowUnsigned, dryRun)
 }

@@ -10,20 +10,13 @@ import (
 	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
 	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
-	"github.com/DrSkyle/cloudslash/v2/pkg/resource"
 )
 
 func TestPluginFindingIngestionAndReporting(t *testing.T) {
 	g := graph.NewGraph()
 
-	rdsCRN, err := crn.Parse("crn:devi:aws:us-east-1:123456789012:rds:db-instance:prod-db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ebsCRN, err := crn.Parse("crn:devi:aws:us-east-1:123456789012:ec2:volume:vol-idle")
-	if err != nil {
-		t.Fatal(err)
-	}
+	rdsCRN := crn.New("anycloud", "us-east-1", "rds", "db-instance", "123456789012", "prod-db")
+	ebsCRN := crn.New("anycloud", "us-east-1", "ec2", "volume", "123456789012", "vol-idle")
 
 	g.Mu.Lock()
 	g.Store.AddNode(&graph.Node{
@@ -88,13 +81,5 @@ func TestPluginFindingIngestionAndReporting(t *testing.T) {
 	}
 	if byCRN[ebsCRN.String()].SuggestedAction != "delete" {
 		t.Errorf("expected suggested_action=delete for EBS, got %q", byCRN[ebsCRN.String()].SuggestedAction)
-	}
-
-	// Canonical CRN type resolution for formal verification
-	if c, ok := resource.CanonicalType("aws", "ec2/internet-gateway"); !ok || c != resource.InternetGateway {
-		t.Fatalf("expected canonical InternetGateway for ec2/internet-gateway, got %q (%v)", c, ok)
-	}
-	if c, ok := resource.CanonicalType("aws", "rds/db-instance"); !ok || c != resource.ManagedDatabase {
-		t.Fatalf("expected canonical ManagedDatabase for rds/db-instance, got %q (%v)", c, ok)
 	}
 }

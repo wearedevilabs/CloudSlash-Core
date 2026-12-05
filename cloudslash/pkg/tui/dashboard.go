@@ -1619,13 +1619,7 @@ func (d *Dashboard) buildConnections(nodes []map[string]interface{}) {
 		if id, _ := m["id"].(string); id != "" {
 			nodeByID[id] = m
 		}
-		cidr := ""
-		for _, key := range []string{"breadcrumb_cidr", "cidr_block", "CidrBlock", "CIDR", "cidr", "vpc_id", "VpcId", "subnet_id", "SubnetId"} {
-			if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
-				cidr = strings.TrimSpace(v)
-				break
-			}
-		}
+		cidr := firstNetworkSegmentProp(m)
 		if cidr == "" {
 			continue
 		}
@@ -1758,6 +1752,24 @@ func (d *Dashboard) buildConnections(nodes []map[string]interface{}) {
 
 	// Build tree structure for provider-grouped view
 	d.buildTree()
+}
+
+// firstNetworkSegmentProp extracts a generic network segment identifier
+// (CIDR, VPC, subnet, or network ID) case-insensitively from any provider plugin.
+func firstNetworkSegmentProp(m map[string]interface{}) string {
+	want := []string{"breadcrumb_cidr", "cidr_block", "cidrblock", "cidr", "vpc_id", "vpcid", "network_id", "subnet_id", "subnetid"}
+	lowered := make(map[string]string, len(m))
+	for k, v := range m {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			lowered[strings.ToLower(k)] = strings.TrimSpace(s)
+		}
+	}
+	for _, key := range want {
+		if v, ok := lowered[key]; ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // buildTree constructs a hierarchical tree: Provider → Service → Resource
