@@ -41,6 +41,10 @@ func NewGRPCDialOptions(cfg GRPCClientConfig) []grpc.DialOption {
 	// Add the unary interceptor
 	opts = append(opts, grpc.WithUnaryInterceptor(clientInterceptor.UnaryClientInterceptor))
 
+	// Allow large plugin scan streams (64 MiB per frame) so multi-region,
+	// multi-service clouds never hit gRPC's 4 MiB default message ceiling.
+	opts = append(opts, grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64*1024*1024)))
+
 	// Use insecure credentials (go-plugin handles encryption)
 	opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 

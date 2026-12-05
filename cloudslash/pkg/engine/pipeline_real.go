@@ -578,6 +578,9 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 	if e.config.SubscriptionID != "" {
 		scanConfig["subscription_id"] = e.config.SubscriptionID
 	}
+	if prof := strings.TrimSpace(os.Getenv("AWS_PROFILE")); prof != "" {
+		scanConfig["profile"] = prof
+	}
 
 	stream, err := provider.Scan(ctx, scanConfig)
 	if err != nil {
@@ -618,6 +621,7 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 			node := &graph.Node{
 				CRN:        id,
 				Properties: props,
+				Traits:     extractTraitsFromProps(props),
 			}
 
 			// We need to set Cost if present
@@ -691,25 +695,16 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 			}
 		}
 
-		// Apply provider-side heuristic waste findings.
+		// Apply ALL provider-side findings (both waste and security/compliance findings).
 		for _, f := range resp.Findings {
-			if f == nil || !f.IsWaste {
+			if f == nil || strings.TrimSpace(f.Crn) == "" {
 				continue
 			}
 			fcrn, err := crn.Parse(f.Crn)
 			if err != nil {
 				return fmt.Errorf("invalid finding CRN from plugin %s: %w", provider.providerName, err)
 			}
-			e.Graph.MarkWaste(fcrn, int(f.RiskScore))
-			e.Graph.Mu.RLock()
-			if idx, ok := e.Graph.Store.GetNodeID(fcrn); ok {
-				if n := e.Graph.Store.GetNode(idx); n != nil {
-					if f.Reason != "" {
-						n.Properties["Reason"] = f.Reason
-					}
-				}
-			}
-			e.Graph.Mu.RUnlock()
+			applyPluginFinding(e.Graph, fcrn, f)
 		}
 	} // End Stream loop
 
@@ -728,4 +723,106 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 	}
 
 	return nil
+}
+
+// extractTraitsFromProps pulls string slice traits emitted by plugins under
+// either "Traits" or "traits" so Core heuristics, CEL policies, and TUI views
+// can inspect node.Traits directly.
+func extractTraitsFromProps(props map[string]interface{}) []string {
+	if props == nil {
+		return nil
+	}
+	raw, ok := props["Traits"]
+	if !ok {
+		raw, ok = props["traits"]
+	}
+	if !ok || raw == nil {
+		return nil
+	}
+	var out []string
+	switch v := raw.(type) {
+	case []string:
+		out = append(out, v...)
+	case []interface{}:
+		for _, item := range v {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// applyPluginFinding records both waste and security/hygiene findings emitted by
+// a provider plugin directly onto the graph node under a write lock.
+func applyPluginFinding(g *graph.Graph, fcrn crn.CRN, f *pb.Finding) {
+	if g == nil || f == nil {
+		return
+	}
+	g.Mu.Lock()
+	defer g.Mu.Unlock()
+
+	idx, ok := g.Store.GetNodeID(fcrn)
+	if !ok {
+		return
+	}
+	n := g.Store.GetNode(idx)
+	if n == nil {
+		return
+	}
+	if n.Properties == nil {
+		n.Properties = make(map[string]interface{})
+	}
+
+	risk := int(f.RiskScore)
+	if risk > n.RiskScore {
+		n.RiskScore = risk
+	}
+	if f.IsWaste {
+		n.IsWaste = true
+		n.Properties["is_waste"] = true
+	} else {
+		n.Properties["security_finding"] = true
+	}
+	n.Properties["has_finding"] = true
+
+	reason := strings.TrimSpace(f.Reason)
+	if reason != "" {
+		if n.WasteReason == "" {
+			n.WasteReason = reason
+		} else if !strings.Contains(n.WasteReason, reason) {
+			n.WasteReason += " | " + reason
+		}
+		n.Properties["reason"] = n.WasteReason
+		n.Properties["Reason"] = n.WasteReason
+	}
+
+	if act := strings.TrimSpace(f.SuggestedAction); act != "" {
+		if existing, _ := n.Properties["suggested_action"].(string); existing == "" || act == "delete" || act == "terminate" {
+			n.Properties["suggested_action"] = act
+		}
+	}
+	if f.ProjectedSavingsUsd > 0 {
+		prev, _ := n.Properties["projected_savings_usd"].(float64)
+		if f.ProjectedSavingsUsd > prev {
+			n.Properties["projected_savings_usd"] = f.ProjectedSavingsUsd
+		}
+		if n.Cost == 0 {
+			n.Cost = f.ProjectedSavingsUsd
+		}
+	}
+
+	entry := map[string]interface{}{
+		"reason":                reason,
+		"risk_score":            risk,
+		"is_waste":              f.IsWaste,
+		"suggested_action":      f.SuggestedAction,
+		"projected_savings_usd": f.ProjectedSavingsUsd,
+	}
+	var list []interface{}
+	if existing, ok := n.Properties["findings"].([]interface{}); ok {
+		list = existing
+	}
+	list = append(list, entry)
+	n.Properties["findings"] = list
 }

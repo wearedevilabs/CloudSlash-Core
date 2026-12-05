@@ -358,7 +358,8 @@ func (s *mcpServer) toolGraphSummary(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	providers := map[string]int{}
-	var nodeCount, edgeCount, wasteCount, blockedCount int
+	services := map[string]int{}
+	var nodeCount, edgeCount, wasteCount, secFindingCount, blockedCount int
 	var totalSpend, recoverable float64
 
 	g.Mu.RLock()
@@ -371,9 +372,15 @@ func (s *mcpServer) toolGraphSummary(ctx context.Context) (any, error) {
 			prov = "unknown"
 		}
 		providers[prov]++
+		if svc := n.CRN.Service; svc != "" {
+			services[svc]++
+		}
 		if n.IsWaste && !n.Ignored {
 			wasteCount++
 			recoverable += n.Cost
+		}
+		if sf, _ := n.Properties["security_finding"].(bool); sf && !n.Ignored {
+			secFindingCount++
 		}
 		if b, _ := n.Properties["policy_blocked"].(bool); b {
 			blockedCount++
@@ -395,8 +402,10 @@ func (s *mcpServer) toolGraphSummary(ctx context.Context) (any, error) {
 		"node_count":              nodeCount,
 		"edge_count":              edgeCount,
 		"providers":               providers,
+		"services":                services,
 		"monthly_spend_usd":       totalSpend,
 		"waste_count":             wasteCount,
+		"security_finding_count":  secFindingCount,
 		"policy_blocked_count":    blockedCount,
 		"recoverable_monthly_usd": recoverable,
 		"recoverable_annual_usd":  recoverable * 12,
@@ -424,16 +433,20 @@ func (s *mcpServer) toolQueryResources(ctx context.Context, args map[string]any)
 	}
 
 	type row struct {
-		CRN          string         `json:"crn"`
-		Provider     string         `json:"provider"`
-		Region       string         `json:"region"`
-		Kind         string         `json:"kind"`
-		MonthlyCost  float64        `json:"monthly_cost_usd"`
-		IsWaste      bool           `json:"is_waste"`
-		WasteReason  string         `json:"waste_reason,omitempty"`
-		Tags         map[string]string `json:"tags,omitempty"`
-		OutboundEdges int           `json:"outbound_edges"`
-		InboundEdges  int           `json:"inbound_edges"`
+		CRN             string            `json:"crn"`
+		Provider        string            `json:"provider"`
+		Region          string            `json:"region"`
+		Kind            string            `json:"kind"`
+		MonthlyCost     float64           `json:"monthly_cost_usd"`
+		IsWaste         bool              `json:"is_waste"`
+		SecurityFinding bool              `json:"security_finding,omitempty"`
+		RiskScore       int               `json:"risk_score,omitempty"`
+		WasteReason     string            `json:"waste_reason,omitempty"`
+		SuggestedAction string            `json:"suggested_action,omitempty"`
+		Traits          []string          `json:"traits,omitempty"`
+		Tags            map[string]string `json:"tags,omitempty"`
+		OutboundEdges   int               `json:"outbound_edges"`
+		InboundEdges    int               `json:"inbound_edges"`
 	}
 
 	var matched []row
@@ -459,17 +472,23 @@ func (s *mcpServer) toolQueryResources(ctx context.Context, args map[string]any)
 				continue
 			}
 		}
+		secFlag, _ := n.Properties["security_finding"].(bool)
+		suggested, _ := n.Properties["suggested_action"].(string)
 		matched = append(matched, row{
-			CRN:           ec.ID,
-			Provider:      ec.Provider,
-			Region:        ec.Region,
-			Kind:          ec.Kind,
-			MonthlyCost:   n.Cost,
-			IsWaste:       n.IsWaste,
-			WasteReason:   n.WasteReason,
-			Tags:          ec.Tags,
-			OutboundEdges: len(g.GetEdges(n.GraphID)),
-			InboundEdges:  len(g.GetReverseEdges(n.GraphID)),
+			CRN:             ec.ID,
+			Provider:        ec.Provider,
+			Region:          ec.Region,
+			Kind:            ec.Kind,
+			MonthlyCost:     n.Cost,
+			IsWaste:         n.IsWaste,
+			SecurityFinding: secFlag,
+			RiskScore:       n.RiskScore,
+			WasteReason:     n.WasteReason,
+			SuggestedAction: suggested,
+			Traits:          n.Traits,
+			Tags:            ec.Tags,
+			OutboundEdges:   len(g.GetEdges(n.GraphID)),
+			InboundEdges:    len(g.GetReverseEdges(n.GraphID)),
 		})
 	}
 	g.Mu.RUnlock()

@@ -121,11 +121,11 @@ func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 		}
 		if !seen[c] {
 			seen[c] = true
-			pm.Capabilities.Items = append(pm.Capabilities.Items, Capability{Name: c, Version: "1.0.0"})
+			pm.Capabilities.Items = append(pm.Capabilities.Items, Capability{Name: c, Version: "*"})
 		}
 	}
 	if len(pm.Capabilities.Items) == 0 {
-		pm.Capabilities.Items = []Capability{{Name: "discovery", Version: "1.0.0"}}
+		pm.Capabilities.Items = []Capability{{Name: "discovery", Version: "*"}}
 	}
 	return pm, nil
 }
@@ -158,18 +158,22 @@ func parsePluginJSON(data []byte) (*PluginManifest, error) {
 		if !active {
 			continue
 		}
-		capability := Capability{Name: capName, Version: "1.0.0"}
+		// Unpinned boolean capabilities match any runtime capability version
+		// unless capability_contracts explicitly pins a version.
+		capability := Capability{Name: capName, Version: "*"}
 		if contract, ok := m.CapabilityContracts[capName]; ok {
-			capability.Version = contract.Version
+			if contract.Version != "" {
+				capability.Version = contract.Version
+			}
 			capability.Effect = contract.Effect
 			capability.Environments = append([]string(nil), contract.Environments...)
 		}
 		pm.Capabilities.Items = append(pm.Capabilities.Items, capability)
 	}
 
-	// Default to discovery if no capabilities declared.
+	// Default to discovery (any version) if no capabilities declared.
 	if len(pm.Capabilities.Items) == 0 {
-		pm.Capabilities.Items = []Capability{{Name: "discovery", Version: "1.0.0"}}
+		pm.Capabilities.Items = []Capability{{Name: "discovery", Version: "*"}}
 	}
 
 	return pm, nil

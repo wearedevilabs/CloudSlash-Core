@@ -215,10 +215,31 @@ func classifyNode(m map[string]interface{}) (verdict, engine string) {
 	errRate := toFloat(m["api_error_rate"])
 	sizeGB := toFloat(m["size_gb"])
 	isWaste, _ := m["is_waste"].(bool)
+	hasFinding, _ := m["has_finding"].(bool)
+	secFinding, _ := m["security_finding"].(bool)
+	riskScore := toFloat(m["risk_score"])
+	suggestedAct := strings.ToLower(strings.TrimSpace(fmt.Sprint(m["suggested_action"])))
+	if suggestedAct == "<nil>" {
+		suggestedAct = ""
+	}
 	lc, _ := m["lifecycle"].(string)
 	switch {
 	case dc == "PII":
 		return "BLOCK", "S.A.U."
+	case secFinding && !isWaste && riskScore >= 85:
+		return "BLOCK", "Security"
+	case secFinding && !isWaste:
+		return "RISK", "Security"
+	case isWaste && (suggestedAct == "delete" || suggestedAct == "terminate"):
+		if hasFinding {
+			return "DELETE", "Plugin"
+		}
+		return "DELETE", "Graph"
+	case isWaste && (suggestedAct == "shrink" || suggestedAct == "rightsize"):
+		if hasFinding {
+			return "RISK", "Plugin"
+		}
+		return "RISK", "Graph"
 	case state == "available":
 		return "DELETE", "Graph"
 	case errRate > 0.1 || lc == "spot":
@@ -228,6 +249,9 @@ func classifyNode(m map[string]interface{}) (verdict, engine string) {
 	case m["policy_verdict"] == "FLAG":
 		return "FLAG", "Policy"
 	case isWaste:
+		if hasFinding {
+			return "FLAG", "Plugin"
+		}
 		return "FLAG", "Graph"
 	default:
 		return "--", "Graph"
@@ -678,13 +702,25 @@ func nodeToMap(n *graph.Node) map[string]interface{} {
 		"resource_type": n.CRN.Service + "/" + n.CRN.Type,
 		"cost":          cost,
 		"is_waste":      isWaste,
+		"risk_score":    n.RiskScore,
+	}
+	if len(n.Traits) > 0 {
+		m["traits"] = strings.Join(n.Traits, ", ")
 	}
 	if n.WasteReason != "" {
 		m["waste_reason"] = n.WasteReason
+		m["reason"] = n.WasteReason
 	}
 	for k, v := range n.Properties {
 		if _, exists := m[k]; !exists {
 			m[k] = v
+		}
+	}
+	if _, ok := m["reason"]; !ok {
+		if r, ok := n.Properties["Reason"].(string); ok && r != "" {
+			m["reason"] = r
+		} else if r, ok := n.Properties["policy_message"].(string); ok && r != "" {
+			m["reason"] = r
 		}
 	}
 	return m
@@ -1584,7 +1620,7 @@ func (d *Dashboard) buildConnections(nodes []map[string]interface{}) {
 			nodeByID[id] = m
 		}
 		cidr := ""
-		for _, key := range []string{"breadcrumb_cidr", "cidr_block", "cidr", "vpc_id", "subnet_id"} {
+		for _, key := range []string{"breadcrumb_cidr", "cidr_block", "CidrBlock", "CIDR", "cidr", "vpc_id", "VpcId", "subnet_id", "SubnetId"} {
 			if v, ok := m[key].(string); ok && strings.TrimSpace(v) != "" {
 				cidr = strings.TrimSpace(v)
 				break
@@ -1805,14 +1841,23 @@ func (d *Dashboard) buildTree() {
 				svcNode.Expanded = true
 			}
 
+			// Sort resources within each service by cost desc, then name.
+			svcNodes := providerMap[prov][svc]
+			sort.SliceStable(svcNodes, func(i, j int) bool {
+				if svcNodes[i].Cost != svcNodes[j].Cost {
+					return svcNodes[i].Cost > svcNodes[j].Cost
+				}
+				return svcNodes[i].Name < svcNodes[j].Name
+			})
 			// Add resource nodes
-			for _, n := range providerMap[prov][svc] {
+			for idx := range svcNodes {
+				res := svcNodes[idx]
 				resNode := &TreeNode{
-					ID:       "res:" + n.ID,
-					Label:    n.Name,
+					ID:       "res:" + res.ID,
+					Label:    res.Name,
 					Children: nil,
 					Expanded: false,
-					Resource: &n,
+					Resource: &res,
 					Level:    2,
 				}
 				svcNode.Children = append(svcNode.Children, resNode)

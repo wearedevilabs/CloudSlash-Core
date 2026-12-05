@@ -25,12 +25,14 @@ const (
 
 // Finding is a single flagged resource in a scan report.
 type Finding struct {
-	CRN          string          `json:"crn"`
-	ResourceType string          `json:"resource_type"`
-	Region       string          `json:"region"`
-	Severity     FindingSeverity `json:"severity"`
-	Message      string          `json:"message"`
-	Cost         float64         `json:"cost"`
+	CRN             string          `json:"crn"`
+	ResourceType    string          `json:"resource_type"`
+	Region          string          `json:"region"`
+	Category        string          `json:"category,omitempty"`
+	Severity        FindingSeverity `json:"severity"`
+	Message         string          `json:"message"`
+	SuggestedAction string          `json:"suggested_action,omitempty"`
+	Cost            float64         `json:"cost"`
 }
 
 // Summary is the aggregate rollup of a scan report.
@@ -55,28 +57,51 @@ func BuildReport(g *graph.Graph, region, failOn string) *Report {
 	report := &Report{}
 	for n := range g.GetNodes() {
 		report.Summary.NodeCount++
-		if n.IsWaste && !n.Ignored {
-			report.Summary.WasteCount++
-			msg := n.WasteReason
-			if msg == "" {
-				if r, ok := n.Properties["Reason"].(string); ok && r != "" {
-					msg = r
-				} else if r, ok := n.Properties["risk_reason"].(string); ok && r != "" {
-					msg = r
-				} else {
-					msg = "Identified as idle or unattached resource"
-				}
-			}
-			f := Finding{
-				CRN:          n.IDStr(),
-				ResourceType: n.TypeStr(),
-				Region:       regionFor(n, region),
-				Severity:     severityFor(n.RiskScore),
-				Message:      msg,
-				Cost:         n.Cost,
-			}
-			report.Findings = append(report.Findings, f)
+		if n.Ignored {
+			continue
 		}
+		hasPluginFinding, _ := n.Properties["has_finding"].(bool)
+		hasSecurityFinding, _ := n.Properties["security_finding"].(bool)
+		policyBlocked, _ := n.Properties["policy_blocked"].(bool)
+		if !n.IsWaste && !hasPluginFinding && !hasSecurityFinding && !policyBlocked {
+			continue
+		}
+		if n.IsWaste {
+			report.Summary.WasteCount++
+		}
+		category := "waste"
+		if policyBlocked {
+			category = "policy"
+		} else if hasSecurityFinding && !n.IsWaste {
+			category = "security"
+		}
+
+		msg := n.WasteReason
+		if msg == "" {
+			if r, ok := n.Properties["reason"].(string); ok && r != "" {
+				msg = r
+			} else if r, ok := n.Properties["Reason"].(string); ok && r != "" {
+				msg = r
+			} else if r, ok := n.Properties["risk_reason"].(string); ok && r != "" {
+				msg = r
+			} else if r, ok := n.Properties["policy_message"].(string); ok && r != "" {
+				msg = r
+			} else {
+				msg = "Identified as idle or flagged resource"
+			}
+		}
+		suggested, _ := n.Properties["suggested_action"].(string)
+		f := Finding{
+			CRN:             n.IDStr(),
+			ResourceType:    n.TypeStr(),
+			Region:          regionFor(n, region),
+			Category:        category,
+			Severity:        severityFor(n.RiskScore),
+			Message:         msg,
+			SuggestedAction: suggested,
+			Cost:            n.Cost,
+		}
+		report.Findings = append(report.Findings, f)
 	}
 
 	report.Summary.FindingCount = len(report.Findings)

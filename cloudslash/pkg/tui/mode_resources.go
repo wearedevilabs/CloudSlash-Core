@@ -226,14 +226,39 @@ func (d Dashboard) renderResourceInspector(w, h int) string {
 		th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
 	)
 
-	// Stratum 3: S.A.U. Policy & Graph Safety
+	// Stratum 3: S.A.U. Policy, Findings & Graph Safety
 	bodyLines = append(bodyLines,
 		th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("S.A.U. POLICY & GRAPH SAFETY"),
 		th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("  Verdict   %s  (engine: %s)", badgeTxt, nonEmptyOr(n.Engine, "s.a.u."))),
 		th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("  Graph     %d inbound · %d outbound edges in BadgerDB", inEdges, outEdges)),
 		th.Style(th.BgCanvas).Foreground(th.StatusOptimal).Width(innerW).Render(fmt.Sprintf("  Safety    %s Safe Autonomous Unwind verified (grid: %.0f gCO2/kWh)", g.Verified, grid)),
-		"",
 	)
+	if reason := nodeFindingReason(n); reason != "" {
+		actStr, _ := n.Props["suggested_action"].(string)
+		riskVal := int(toFloat(n.Props["risk_score"]))
+		header := "FINDING"
+		if riskVal > 0 {
+			header = fmt.Sprintf("FINDING (risk %d)", riskVal)
+		}
+		if actStr != "" {
+			header += fmt.Sprintf(" · suggested: %s", strings.ToUpper(actStr))
+		}
+		bodyLines = append(bodyLines,
+			"",
+			th.Style(th.BgCanvas).Foreground(th.StatusFlag).Bold(true).Width(innerW).Render(header),
+			th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("  "+fitLine(theme.Sanitize(reason), max(12, innerW-2))),
+		)
+	}
+	if neighbors := d.nodeNeighbors(n.ID, 6); len(neighbors) > 0 {
+		bodyLines = append(bodyLines,
+			"",
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("GRAPH NEIGHBORS"),
+		)
+		for _, nb := range neighbors {
+			bodyLines = append(bodyLines, th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  "+fitLine(nb, max(12, innerW-2))))
+		}
+	}
+	bodyLines = append(bodyLines, "")
 
 	// Stratum 4: Balanced 2-column Attributes
 	bodyLines = append(bodyLines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("ATTRIBUTES"))
@@ -243,13 +268,20 @@ func (d Dashboard) renderResourceInspector(w, h int) string {
 		{"service", nonEmptyOr(n.Service, n.Rtype)},
 		{"type", nonEmptyOr(n.Rtype, "resource")},
 	}
+	skipAttr := map[string]bool{
+		"id": true, "name": true, "provider_type": true, "region": true, "service": true,
+		"resource_type": true, "cost": true, "findings": true, "Reason": true, "waste_reason": true,
+	}
 	var propKeys []string
 	for k := range n.Props {
+		if skipAttr[k] {
+			continue
+		}
 		propKeys = append(propKeys, k)
 	}
 	sort.Strings(propKeys)
 	for _, k := range propKeys {
-		if len(attrs) >= 12 {
+		if len(attrs) >= 24 {
 			break
 		}
 		attrs = append(attrs, [2]string{k, theme.Sanitize(fmt.Sprintf("%v", n.Props[k]))})
@@ -314,6 +346,37 @@ func (d Dashboard) countNodeEdges(id string) (inEdges, outEdges int) {
 		}
 	}
 	return inEdges, outEdges
+}
+
+func (d Dashboard) nodeNeighbors(id string, limit int) []string {
+	var out []string
+	for _, e := range d.edges {
+		if len(out) >= limit {
+			break
+		}
+		rel := e.Relationship
+		if rel == "" {
+			rel = "LINKED"
+		}
+		if e.SourceID == id {
+			out = append(out, fmt.Sprintf("-> [%s] %s", rel, theme.TruncateCRN(e.TargetID, 48)))
+		} else if e.TargetID == id {
+			out = append(out, fmt.Sprintf("<- [%s] %s", rel, theme.TruncateCRN(e.SourceID, 48)))
+		}
+	}
+	return out
+}
+
+func nodeFindingReason(n *NodeRow) string {
+	if n == nil || n.Props == nil {
+		return ""
+	}
+	for _, key := range []string{"reason", "waste_reason", "Reason", "policy_message", "risk_reason"} {
+		if s, ok := n.Props[key].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
 }
 
 func nonEmptyOr(s, fallback string) string {

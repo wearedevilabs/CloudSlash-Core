@@ -5,9 +5,12 @@ package plugin
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -41,8 +44,16 @@ func VerifyPluginBinary(path string) error {
 		return fmt.Errorf("failed to load plugin manifest: %w", err)
 	}
 
-	// Unsigned plugins require the explicit --allow-unsigned option at the call site.
+	// Unsigned plugins require either a verified registry install lockfile
+	// (.lock.json with matching binary + manifest SHA-256 digests, when no
+	// pinned Ed25519 public key is enforced) or the explicit --allow-unsigned flag.
 	if manifest.Signature == "" {
+		if strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY")) == "" {
+			if err := verifyLockFileIntegrity(path, pluginDir); err == nil {
+				logger.Debug("Plugin verified via registry install lockfile SHA-256", "name", manifest.Name, "version", manifest.Version)
+				return nil
+			}
+		}
 		return fmt.Errorf("plugin is unsigned; use --allow-unsigned only for trusted local development")
 	}
 
@@ -175,4 +186,62 @@ func manifestsEqual(a, b *PluginManifest) bool {
 	}
 
 	return string(aBytes) == string(bBytes)
+}
+
+type installLockRecord struct {
+	Name           string `json:"name"`
+	Version        string `json:"version"`
+	AssetSHA256    string `json:"asset_sha256"`
+	ManifestSHA256 string `json:"manifest_sha256"`
+}
+
+// verifyLockFileIntegrity verifies that a plugin installed via `cs plugin install`
+// matches the SHA-256 digests recorded in its .lock.json file for both the
+// executable binary and plugin.json manifest.
+func verifyLockFileIntegrity(targetPath, pluginDir string) error {
+	lockBytes, err := os.ReadFile(filepath.Join(pluginDir, ".lock.json"))
+	if err != nil {
+		return err
+	}
+	var rec installLockRecord
+	if err := json.Unmarshal(lockBytes, &rec); err != nil {
+		return err
+	}
+	if rec.AssetSHA256 == "" || rec.ManifestSHA256 == "" {
+		return fmt.Errorf("incomplete lockfile digests")
+	}
+
+	manifestSHA, err := fileSHA256Hex(filepath.Join(pluginDir, "plugin.json"))
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(manifestSHA, rec.ManifestSHA256) {
+		return fmt.Errorf("plugin.json digest mismatch against .lock.json")
+	}
+
+	info, err := os.Stat(targetPath)
+	if err != nil || info.IsDir() {
+		return fmt.Errorf("binary path required for lockfile integrity check")
+	}
+	binSHA, err := fileSHA256Hex(targetPath)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(binSHA, rec.AssetSHA256) {
+		return fmt.Errorf("plugin binary digest mismatch against .lock.json")
+	}
+	return nil
+}
+
+func fileSHA256Hex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -82,8 +82,9 @@ func (n *CapabilityNegotiator) Negotiate(
 			continue
 		}
 
-		// Check version match (exact match required)
-		if manifestCap.Version != runtimeVersion {
+		// Check version match when manifest pins an explicit version.
+		// Wildcard ("*" or "") accepts any version reported by the runtime.
+		if manifestCap.Version != "" && manifestCap.Version != "*" && manifestCap.Version != runtimeVersion {
 			result.Successful = false
 			result.Errors = append(result.Errors,
 				fmt.Sprintf("expected '%s' v%s, runtime reported v%s",
@@ -92,9 +93,13 @@ func (n *CapabilityNegotiator) Negotiate(
 		}
 
 		// Version matches - record the matched capability
+		matchedVer := runtimeVersion
+		if matchedVer == "" {
+			matchedVer = manifestCap.Version
+		}
 		result.MatchedCapabilities = append(result.MatchedCapabilities, MatchedCapability{
 			Name:    manifestCap.Name,
-			Version: manifestCap.Version,
+			Version: matchedVer,
 		})
 
 		// Check for deprecated capabilities

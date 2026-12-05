@@ -37,7 +37,7 @@ func (d Dashboard) filteredWasteNodes() []*NodeRow {
 			continue
 		}
 		if q != "" {
-			hay := strings.ToLower(n.Name + " " + n.ID + " " + n.Prov + " " + n.Region + " " + act)
+			hay := strings.ToLower(n.Name + " " + n.ID + " " + n.Prov + " " + n.Service + " " + n.Rtype + " " + n.Region + " " + act + " " + nodeFindingReason(n))
 			if !strings.Contains(hay, q) {
 				continue
 			}
@@ -240,7 +240,7 @@ func (d Dashboard) renderMode3(h int) string {
 			}
 
 			reason := nonEmptyOr(n.Engine, "s.a.u.")
-			if r, ok := n.Props["reason"].(string); ok && r != "" {
+			if r := nodeFindingReason(n); r != "" {
 				reason = theme.Sanitize(r)
 			} else if act == "BLOCK" {
 				reason = "BLOCKED: active graph dependency"
@@ -307,10 +307,15 @@ func (d Dashboard) renderWastePreviewDrawer(waste []*NodeRow, w, h int) string {
 		sauFg = th.StatusBlock
 	}
 
+	evidence := fmt.Sprintf("Engine: %s · Carbon saved: %.0f kgCO2e/yr", nonEmptyOr(n.Engine, "s.a.u."), kg)
+	if r := nodeFindingReason(n); r != "" {
+		evidence = fitLine(fmt.Sprintf("%s  (engine: %s)", theme.Sanitize(r), nonEmptyOr(n.Engine, "s.a.u.")), max(20, innerW-10))
+	}
+
 	lines := []string{
 		hdrLeft + th.Style(th.BgSurface).Render(strings.Repeat(" ", hdrGap)) + hdrRight,
 		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("CRN       %s", theme.Sanitize(n.ID))),
-		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(fmt.Sprintf("EVIDENCE  Engine: %s · Carbon saved: %.0f kgCO2e/yr", nonEmptyOr(n.Engine, "s.a.u."), kg)),
+		th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render("EVIDENCE  " + evidence),
 		th.Style(th.BgSurface).Foreground(sauFg).Width(innerW).Render("S.A.U.    " + sauLine),
 		th.Style(th.BgSurface).Foreground(th.TextMuted).Width(innerW).Render(
 			fmt.Sprintf("NEXT      [a] Stage %s   [p] Compile Plan   [Enter] Inspect   [x] Export CSV", act),
