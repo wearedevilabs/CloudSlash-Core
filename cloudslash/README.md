@@ -85,8 +85,20 @@ cs remediate --file plan.json
 cs remediate --plan-id <plan-id> --dry-run
 cs remediate --plan-id <plan-id>
 
-# Roll back an executed plan where supported
-cs revert <plan-id>
+# Review recent destructive interventions from the audit ledger for reversal
+cs revert
+```
+
+### CEL Policy Engine
+
+Policies in `~/.cloudslash/policies/*.yaml` (plus installed policy packs and `--rules <file>`) are automatically compiled and evaluated by `cel-go` on every `cs scan` and `cs tui` scan:
+
+```bash
+cs policy init                             # Create starter CEL policy pack (~/.cloudslash/policies/default.yaml)
+cs policy list                             # List all active policy files and compiled CEL rules
+cs policy validate rules.yaml              # Compile & type-check CEL expressions
+cs policy test rules.yaml                  # Dry-run compiled CEL rules against latest scan snapshot
+cs policy test rules.yaml --demo           # Dry-run compiled CEL rules against 10,730-node synthetic graph
 ```
 
 ### Plugins & Live Registry

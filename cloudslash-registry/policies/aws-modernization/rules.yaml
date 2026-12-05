@@ -1,0 +1,18 @@
+version: "1"
+name: aws-modernization
+rules:
+  - id: aws-legacy-gp2-volume
+    description: Flag legacy gp2 EBS volumes eligible for gp3 migration
+    severity: info
+    enforcement: warn
+    priority: 40
+    providers: [aws]
+    expression: "('VolumeType' in props && string(props.VolumeType) == 'gp2') || ('volume_type' in props && string(props.volume_type) == 'gp2')"
+
+  - id: aws-legacy-instance-family
+    description: Flag previous-generation t2/m4/c4 EC2 instance families
+    severity: info
+    enforcement: audit
+    priority: 30
+    providers: [aws]
+    expression: "('InstanceType' in props && (string(props.InstanceType).startsWith('t2.') || string(props.InstanceType).startsWith('m4.') || string(props.InstanceType).startsWith('c4.'))) || ('instance_type' in props && (string(props.instance_type).startsWith('t2.') || string(props.instance_type).startsWith('m4.') || string(props.instance_type).startsWith('c4.')))"

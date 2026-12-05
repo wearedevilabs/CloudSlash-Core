@@ -7,14 +7,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
+	"strings"
 	"time"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/history"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/notifier"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/policy"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
-	"gopkg.in/yaml.v3"
 )
 
 // performSignalAnalysis detects cost anomalies.
@@ -68,93 +67,95 @@ func performSignalAnalysis(g *graph.Graph, slack *notifier.SlackClient, hClient 
 	}
 }
 
-// runPolicyEngine executes CEL policies.
+// runPolicyEngine discovers and executes all active CEL policies
+// (~/.cloudslash/policies/*.yaml, installed packs, and explicit --rules).
 func runPolicyEngine(ctx context.Context, rulesFile string, g *graph.Graph) error {
-	// Read rules.
-	data, err := os.ReadFile(rulesFile)
+	sources, rules, err := policy.LoadActivePolicies(rulesFile)
 	if err != nil {
-		return fmt.Errorf("failed to read rules file: %w", err)
+		return err
+	}
+	if len(rules) == 0 {
+		return nil
 	}
 
-	type RuleConfig struct {
-		Rules []policy.DynamicRule `yaml:"rules"`
-	}
-	var config RuleConfig
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return fmt.Errorf("failed to parse rules yaml: %w", err)
-	}
-
-	// Initialize CEL.
-	engine, err := policy.NewCELEngine()
+	eng, err := policy.NewCELEngine()
 	if err != nil {
 		return err
 	}
 
-	// Compile rules.
-	slog.Info("Compiling Rules", "count", len(config.Rules))
-	if err := engine.Compile(config.Rules); err != nil {
+	slog.Info("Compiling CEL policies", "sources", len(sources), "rules", len(rules))
+	if err := eng.Compile(rules); err != nil {
 		return err
 	}
+	// Sync global engine so S.A.U. guardrails see the same active rules.
+	if global := policy.GetGlobalEngine(); global != nil {
+		_ = global.Compile(rules)
+	}
 
-	// Evaluate nodes.
-	// Phase 1: Read-only analysis.
+	// Phase 1: Read-only evaluation.
 	g.Mu.RLock()
-
 	type violation struct {
 		Node    *graph.Node
 		Matches []policy.DynamicRule
 	}
 	var pendingUpdates []violation
-	violations := 0
 
 	for node := range g.GetNodes() {
-		// Create evaluation context.
-		evalCtx := policy.EvaluationContext{
-			ID:       node.IDStr(),
-			Kind:     node.TypeStr(),
-			Cost:     node.Cost,
-			Tags:     make(map[string]string),
-			Resource: node.TypedData,
-		}
-
-		// Safely extract tags.
-		if tags, ok := node.Properties["Tags"].(map[string]string); ok {
-			evalCtx.Tags = tags
-		}
-
-		// Evaluate rules.
-		// Rules are sorted by priority.
-		matches, err := engine.Evaluate(ctx, evalCtx)
-		if err != nil {
+		evalCtx := policy.EvalContextFromNode(node)
+		matches, evalErr := eng.Evaluate(ctx, evalCtx)
+		if evalErr != nil || len(matches) == 0 {
 			continue
 		}
-
-		if len(matches) > 0 {
-			pendingUpdates = append(pendingUpdates, violation{Node: node, Matches: matches})
-		}
+		pendingUpdates = append(pendingUpdates, violation{Node: node, Matches: matches})
 	}
 	g.Mu.RUnlock()
 
-	// Phase 2: Apply changes.
+	// Phase 2: Apply policy verdicts & reasons back onto the graph.
 	if len(pendingUpdates) > 0 {
 		g.Mu.Lock()
 		defer g.Mu.Unlock()
 
-		violations = len(pendingUpdates)
 		for _, v := range pendingUpdates {
-			// Mark as waste.
-			v.Node.IsWaste = true
+			if v.Node.Properties == nil {
+				v.Node.Properties = make(map[string]interface{})
+			}
+			var ruleIDs []string
+			blocked := false
+			for _, m := range v.Matches {
+				ruleIDs = append(ruleIDs, m.ID)
+				if m.Action == "block" && m.EnforcementMode != "shadow" {
+					blocked = true
+				}
+			}
+			v.Node.Properties["policy_violations"] = ruleIDs
+			v.Node.Properties["policy_message"] = v.Matches[0].Message
 
-			// Append reason.
-			// But we log all matching policies for audit trail
-			v.Node.WasteReason += fmt.Sprintf("[Policy:%s(P%d)] ", v.Matches[0].ID, v.Matches[0].Priority)
+			if blocked {
+				v.Node.Properties["policy_blocked"] = true
+				v.Node.Properties["policy_verdict"] = "BLOCK"
+				if v.Node.RiskScore < 95 {
+					v.Node.RiskScore = 95
+				}
+			} else {
+				v.Node.IsWaste = true
+				v.Node.Properties["is_waste"] = true
+				if _, alreadyBlocked := v.Node.Properties["policy_blocked"]; !alreadyBlocked {
+					v.Node.Properties["policy_verdict"] = "FLAG"
+				}
+			}
 
+			reason := fmt.Sprintf("[Policy:%s] %s", v.Matches[0].ID, v.Matches[0].Message)
 			if len(v.Matches) > 1 {
-				v.Node.WasteReason += fmt.Sprintf("(+%d others)", len(v.Matches)-1)
+				reason += fmt.Sprintf(" (+%d more)", len(v.Matches)-1)
+			}
+			if v.Node.WasteReason == "" {
+				v.Node.WasteReason = reason
+			} else if !strings.Contains(v.Node.WasteReason, "[Policy:"+v.Matches[0].ID+"]") {
+				v.Node.WasteReason += " | " + reason
 			}
 		}
 	}
 
-	slog.Info("Policy Scan Complete", "violations", violations)
+	slog.Info("Policy Scan Complete", "violations", len(pendingUpdates), "rules", len(rules))
 	return nil
 }

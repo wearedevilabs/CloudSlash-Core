@@ -18,6 +18,7 @@ import (
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
+	"github.com/DrSkyle/cloudslash/v2/pkg/snap"
 	"github.com/DrSkyle/cloudslash/v2/pkg/tui"
 )
 
@@ -61,8 +62,12 @@ func runTUI(cmd *cobra.Command) {
 			return g, runErr
 		}
 		if !demo && g != nil {
-			// Persist canonical snapshot (~/.cloudslash/state/latest.json) so
-			// in-TUI Horizon sync ([S]) and `cs sync` always see this scan.
+			// Persist both local snapshot (~/.cloudslash/latest.snap for `cs policy test`,
+			// `cs diff`, `cs drift`, `cs status`, `cs audit`, `cs chargeback`) and
+			// canonical Horizon snapshot (~/.cloudslash/state/latest.json).
+			if home, err := os.UserHomeDir(); err == nil {
+				_ = snap.Save(g, filepath.Join(home, ".cloudslash"))
+			}
 			_ = ops.SaveSnapshot(g)
 		}
 		return g, nil

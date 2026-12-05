@@ -1,0 +1,23 @@
+version: "1"
+name: cost-guardrails
+rules:
+  - id: block-unjustified-high-spend
+    description: Block automated changes on high-cost resources ($1000+/mo) without explicit owner tag
+    severity: critical
+    enforcement: block
+    priority: 95
+    expression: "cost >= 1000.0 && !('owner' in tags)"
+
+  - id: warn-moderate-untagged-spend
+    description: Warn on any resource costing over $100/mo without owner or team attribution
+    severity: warning
+    enforcement: warn
+    priority: 60
+    expression: "cost > 100.0 && !('owner' in tags) && !('team' in tags)"
+
+  - id: audit-monthly-spend-over-500
+    description: Audit any individual resource exceeding $500/mo
+    severity: info
+    enforcement: audit
+    priority: 25
+    expression: "cost >= 500.0"

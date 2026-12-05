@@ -204,6 +204,12 @@ func (n *NodeRow) shortID() string {
 }
 
 func classifyNode(m map[string]interface{}) (verdict, engine string) {
+	if blocked, _ := m["policy_blocked"].(bool); blocked {
+		return "BLOCK", "Policy"
+	}
+	if pv, _ := m["policy_verdict"].(string); strings.EqualFold(pv, "BLOCK") {
+		return "BLOCK", "Policy"
+	}
 	dc, _ := m["data_classification"].(string)
 	state, _ := m["State"].(string)
 	errRate := toFloat(m["api_error_rate"])
@@ -219,6 +225,8 @@ func classifyNode(m map[string]interface{}) (verdict, engine string) {
 		return "RISK", "Oracle"
 	case sizeGB > 100000:
 		return "ANCHOR", "Dinic"
+	case m["policy_verdict"] == "FLAG":
+		return "FLAG", "Policy"
 	case isWaste:
 		return "FLAG", "Graph"
 	default:

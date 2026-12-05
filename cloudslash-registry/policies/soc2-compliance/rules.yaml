@@ -1,0 +1,23 @@
+version: "1"
+name: soc2-compliance
+rules:
+  - id: soc2-protect-pii
+    description: Block automated deletion of any resource holding PII data
+    severity: critical
+    enforcement: block
+    priority: 100
+    expression: "'data_classification' in props && string(props.data_classification) == 'PII'"
+
+  - id: soc2-require-owner-tag
+    description: Require an owner or team tag on all billable resources
+    severity: warning
+    enforcement: warn
+    priority: 70
+    expression: "cost > 0.0 && !('owner' in tags) && !('team' in tags) && !('Owner' in tags)"
+
+  - id: soc2-block-public-bucket
+    description: Flag publicly exposed storage buckets
+    severity: critical
+    enforcement: block
+    priority: 95
+    expression: "('public' in props && props.public == true) || ('public_access' in props && props.public_access == true)"

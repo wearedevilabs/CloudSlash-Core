@@ -20,20 +20,70 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"reflect"
+	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/resource"
 )
 
-// DynamicRule represents a user-defined policy rule.
+// DynamicRule represents a user-defined CEL policy rule.
+// Accepts both engine JSON/YAML keys (condition, action, enforcement_mode, message)
+// and CLI policy YAML keys (expression, enforcement, severity, description, providers).
 type DynamicRule struct {
-	ID              string   `json:"id"`
-	Condition       string   `json:"condition"`        // CEL expression: "resource.InstanceType == 't2.micro'"
-	Action          string   `json:"action"`           // "block", "warn", "approve"
-	Priority        int      `json:"priority"`         // Higher wins
-	TargetKinds     []string `json:"target_kinds"`     // Efficient filtering (e.g. ["AWS::S3::Bucket"])
-	EnforcementMode string   `json:"enforcement_mode"` // "shadow" or "enforcing"
-	Message         string   `json:"message"`          // e.g., "HIPAA Violation Detected"
-	TriggerCount    *int64   `json:"trigger_count"`    // Atomic counter for dashboard visibility
+	ID              string   `json:"id" yaml:"id"`
+	Condition       string   `json:"condition" yaml:"condition"`                                     // CEL expression
+	Expression      string   `json:"expression,omitempty" yaml:"expression,omitempty"`               // Alias for condition
+	Action          string   `json:"action" yaml:"action"`                                           // "block", "warn", "audit", "approve"
+	Enforcement     string   `json:"enforcement,omitempty" yaml:"enforcement,omitempty"`             // Alias for action ("block", "warn", "audit")
+	Severity        string   `json:"severity,omitempty" yaml:"severity,omitempty"`                   // "critical", "warning", "info"
+	Priority        int      `json:"priority" yaml:"priority"`                                       // Higher wins
+	TargetKinds     []string `json:"target_kinds" yaml:"target_kinds"`                               // Efficient filtering (e.g. ["AWS::S3::Bucket"])
+	Providers       []string `json:"providers,omitempty" yaml:"providers,omitempty"`                 // Optional provider filter (e.g. ["aws", "gcp"])
+	EnforcementMode string   `json:"enforcement_mode" yaml:"enforcement_mode"`                       // "shadow" or "enforcing"
+	Message         string   `json:"message" yaml:"message"`                                         // Human-readable explanation
+	Description     string   `json:"description,omitempty" yaml:"description,omitempty"`             // Alias for message
+	TriggerCount    *int64   `json:"trigger_count" yaml:"-"`                                         // Atomic counter for dashboard visibility
+}
+
+// Normalize reconciles alias fields so rules authored for either the CLI YAML
+// schema or the engine JSON schema behave identically.
+func (r *DynamicRule) Normalize() {
+	if strings.TrimSpace(r.Condition) == "" && strings.TrimSpace(r.Expression) != "" {
+		r.Condition = strings.TrimSpace(r.Expression)
+	}
+	if strings.TrimSpace(r.Expression) == "" {
+		r.Expression = r.Condition
+	}
+	if strings.TrimSpace(r.Message) == "" && strings.TrimSpace(r.Description) != "" {
+		r.Message = strings.TrimSpace(r.Description)
+	}
+	if strings.TrimSpace(r.Description) == "" {
+		r.Description = r.Message
+	}
+	if strings.TrimSpace(r.Action) == "" && strings.TrimSpace(r.Enforcement) != "" {
+		r.Action = strings.ToLower(strings.TrimSpace(r.Enforcement))
+	}
+	if strings.TrimSpace(r.Action) == "" {
+		r.Action = "warn"
+	} else {
+		r.Action = strings.ToLower(strings.TrimSpace(r.Action))
+	}
+	if strings.TrimSpace(r.EnforcementMode) == "" {
+		if r.Action == "audit" {
+			r.EnforcementMode = "shadow"
+		} else {
+			r.EnforcementMode = "enforcing"
+		}
+	}
+	if r.Severity == "" {
+		switch r.Action {
+		case "block":
+			r.Severity = "critical"
+		case "audit":
+			r.Severity = "info"
+		default:
+			r.Severity = "warning"
+		}
+	}
 }
 
 // CELEngine handles dynamic rule execution.
@@ -58,7 +108,8 @@ type EvaluationContext struct {
 	Provider       string            `cel:"provider"`        // e.g. "aws"
 	Region         string            `cel:"region"`          // e.g. "us-east-1"
 	Props          map[string]any    `cel:"props"`           // generic resource properties
-	Resource       interface{}       `cel:"resource"`        // Strict Struct (e.g. aws.EC2Instance)
+	IsWaste        bool              `cel:"is_waste"`        // whether already flagged as waste
+	Resource       interface{}       `cel:"resource"`        // Strict Struct (e.g. aws.EC2Instance) or props map
 }
 
 // NewCELEngine initializes the CEL environment.
@@ -97,6 +148,8 @@ func NewCELEngine() (*CELEngine, error) {
 		cel.Variable("provider", cel.StringType),
 		cel.Variable("region", cel.StringType),
 		cel.Variable("props", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("is_waste", cel.BoolType),
+		cel.Variable("node", cel.MapType(cel.StringType, cel.DynType)),
 
 		// Users can now cast: resource.InstanceType (if mapped) or use specific type.
 		// With NativeTypes, fields are accessible if exported.
@@ -142,9 +195,19 @@ func (e *CELEngine) Compile(rules []DynamicRule) error {
 	e.index = make(map[string][]string)
 
 	for _, r := range rules {
+		r.Normalize()
+		if r.ID == "" {
+			return fmt.Errorf("rule missing required 'id' field")
+		}
+		if r.Condition == "" {
+			return fmt.Errorf("rule %s missing required 'condition' (or 'expression') field", r.ID)
+		}
 		ast, issues := e.env.Compile(r.Condition)
 		if issues != nil && issues.Err() != nil {
 			return fmt.Errorf("rule %s compilation error: %w", r.ID, issues.Err())
+		}
+		if outType := ast.OutputType(); outType != cel.BoolType && outType != cel.DynType {
+			return fmt.Errorf("rule %s expression must evaluate to bool, got %s", r.ID, outType)
 		}
 
 		prg, err := e.env.Program(ast)
@@ -199,19 +262,48 @@ func (e *CELEngine) Evaluate(ctx context.Context, evalCtx EvaluationContext) ([]
 
 	var matches []DynamicRule
 
-	// Map variables.
+	// Map variables (never pass nil maps/slices to CEL).
+	tags := evalCtx.Tags
+	if tags == nil {
+		tags = map[string]string{}
+	}
+	traits := evalCtx.Traits
+	if traits == nil {
+		traits = []string{}
+	}
+	props := evalCtx.Props
+	if props == nil {
+		props = map[string]any{}
+	}
+	resVal := evalCtx.Resource
+	if resVal == nil {
+		resVal = props
+	}
+	nodeMap := map[string]any{
+		"id":       evalCtx.ID,
+		"kind":     evalCtx.Kind,
+		"cost":     evalCtx.Cost,
+		"tags":     tags,
+		"traits":   traits,
+		"provider": evalCtx.Provider,
+		"region":   evalCtx.Region,
+		"props":    props,
+		"is_waste": evalCtx.IsWaste,
+	}
 	vars := map[string]interface{}{
 		"id":              evalCtx.ID,
 		"kind":            evalCtx.Kind,
 		"cost":            evalCtx.Cost,
-		"tags":            evalCtx.Tags,
-		"traits":          evalCtx.Traits,
+		"tags":            tags,
+		"traits":          traits,
 		"intent":          evalCtx.Intent,
 		"target_location": evalCtx.TargetLocation,
 		"provider":        evalCtx.Provider,
 		"region":          evalCtx.Region,
-		"props":           evalCtx.Props,
-		"resource":        evalCtx.Resource,
+		"props":           props,
+		"is_waste":        evalCtx.IsWaste,
+		"node":            nodeMap,
+		"resource":        resVal,
 	}
 
 	// Fetch candidate rules.
@@ -235,6 +327,18 @@ func (e *CELEngine) Evaluate(ctx context.Context, evalCtx EvaluationContext) ([]
 		prg, ok := e.programs[id]
 		if !ok {
 			continue
+		}
+		if rule, exists := e.rules[id]; exists && len(rule.Providers) > 0 {
+			provMatched := false
+			for _, p := range rule.Providers {
+				if p == "*" || strings.EqualFold(p, evalCtx.Provider) {
+					provMatched = true
+					break
+				}
+			}
+			if !provMatched {
+				continue
+			}
 		}
 
 		_, ruleSpan := telemetry.StartSpan(ctx, "policy", "rule.evaluate",

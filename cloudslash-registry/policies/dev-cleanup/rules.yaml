@@ -1,0 +1,16 @@
+version: "1"
+name: dev-cleanup
+rules:
+  - id: dev-unattached-storage
+    description: Flag unattached volumes in dev or staging environments
+    severity: warning
+    enforcement: warn
+    priority: 75
+    expression: "('env' in tags && (tags.env == 'dev' || tags.env == 'staging')) && (('State' in props && string(props.State) == 'available') || ('state' in props && string(props.state) == 'available'))"
+
+  - id: dev-expensive-resource
+    description: Flag non-production resources exceeding $200/mo
+    severity: warning
+    enforcement: warn
+    priority: 65
+    expression: "('env' in tags && (tags.env == 'dev' || tags.env == 'staging')) && cost > 200.0"

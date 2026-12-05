@@ -1,7 +1,26 @@
+version: "1"
 name: aws-waste
-version: 1.0.0
-type: policy
-author: DrSkyle
-description: AWS waste-detection policies evaluated as CEL rules against the live graph by the core PolicyMesh engine
-tags: [aws, waste, cost, finops]
-cloudslash_min_version: 2.0.0
+rules:
+  - id: aws-unattached-ebs
+    description: Flag unattached EBS volumes left in 'available' state
+    severity: warning
+    enforcement: warn
+    priority: 80
+    providers: [aws]
+    expression: "('State' in props && string(props.State) == 'available') || ('state' in props && string(props.state) == 'available')"
+
+  - id: aws-stopped-instance-spend
+    description: Flag stopped EC2 instances still incurring attached volume or IP spend
+    severity: warning
+    enforcement: warn
+    priority: 70
+    providers: [aws]
+    expression: "cost > 0.0 && (('State' in props && string(props.State) == 'stopped') || ('state' in props && string(props.state) == 'stopped'))"
+
+  - id: aws-idle-high-cost-resource
+    description: Flag AWS resources flagged as waste costing more than $50/mo
+    severity: warning
+    enforcement: warn
+    priority: 60
+    providers: [aws]
+    expression: "is_waste && cost > 50.0"

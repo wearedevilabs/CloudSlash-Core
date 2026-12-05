@@ -480,11 +480,9 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 
 		e.Graph.CloseAndWait()
 
-		if e.config.RulesFile != "" {
-			e.Logger.Info("Initializing Policy Engine", "rules_file", e.config.RulesFile)
-			if err := runPolicyEngine(ctx, e.config.RulesFile, e.Graph); err != nil {
-				e.Logger.Error("Policy Engine failed", "error", err)
-			}
+		// Always evaluate active CEL policies (~/.cloudslash/policies/, installed packs, --rules).
+		if err := runPolicyEngine(ctx, e.config.RulesFile, e.Graph); err != nil {
+			e.Logger.Error("Policy Engine failed", "error", err)
 		}
 
 		// Presentation is handled by the interactive TUI and Horizon web UI.
