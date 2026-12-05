@@ -5,7 +5,11 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +24,7 @@ import (
 
 var (
 	policyTestDemo  bool
+	policyTestJSON  bool
 	policyInitForce bool
 )
 
@@ -67,7 +72,8 @@ var policyLintCmd = &cobra.Command{
 
 func init() {
 	policyInitCmd.Flags().BoolVar(&policyInitForce, "force", false, "Overwrite existing ~/.cloudslash/policies/default.yaml")
-	policyTestCmd.Flags().BoolVar(&policyTestDemo, "demo", false, "Evaluate policies against the synthetic demo graph instead of ~/.cloudslash/latest.snap")
+	policyTestCmd.Flags().BoolVar(&policyTestDemo, "demo", false, "Evaluate policies against the synthetic demo graph instead of ~/.cloudslash/graph.snap")
+	policyTestCmd.Flags().BoolVar(&policyTestJSON, "json", false, "Emit machine-readable JSON policy test report")
 
 	PolicyCmd.AddCommand(policyInitCmd)
 	PolicyCmd.AddCommand(policyListCmd)
@@ -276,8 +282,10 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#71717A"))
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#F4F4F5"))
 
-	fmt.Println(title.Render("CEL POLICY DRY-RUN"))
-	fmt.Println()
+	if !policyTestJSON {
+		fmt.Println(title.Render("CEL POLICY DRY-RUN"))
+		fmt.Println()
+	}
 
 	rules, err := policy.LoadRulesFromFile(args[0])
 	if err != nil {
@@ -298,17 +306,9 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 	var g *graph.Graph
 	var sourceLabel string
 	if policyTestDemo {
-		cfg := config
-		cfg.MockMode = true
-		cfg.Headless = true
-		cfg.JsonLogs = true
-		e, initErr := engine.New(cmd.Context(), engine.WithConfig(cfg))
-		if initErr != nil {
-			return fmt.Errorf("failed to initialize demo graph: %w", initErr)
-		}
-		_, demoGraph, _, runErr := e.Run(cmd.Context())
-		if runErr != nil && runErr != engine.ErrPartialResult {
-			return fmt.Errorf("demo graph build failed: %w", runErr)
+		demoGraph, runErr := buildSilentDemoGraph(cmd.Context())
+		if runErr != nil {
+			return runErr
 		}
 		g = demoGraph
 		sourceLabel = "Synthetic demo graph (--demo)"
@@ -343,6 +343,47 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 		}
 	}
 	g.Mu.RUnlock()
+
+	if policyTestJSON {
+		type jsonRuleResult struct {
+			ID          string   `json:"id"`
+			Action      string   `json:"action"`
+			Severity    string   `json:"severity"`
+			Expression  string   `json:"expression"`
+			MatchCount  int      `json:"match_count"`
+			SampleCRNs  []string `json:"sample_crns,omitempty"`
+		}
+		out := struct {
+			File       string           `json:"file"`
+			Source     string           `json:"source"`
+			NodeCount  int              `json:"node_count"`
+			TotalMatch int              `json:"total_matches"`
+			Rules      []jsonRuleResult `json:"rules"`
+		}{
+			File:      args[0],
+			Source:    sourceLabel,
+			NodeCount: nodeCount,
+		}
+		for _, r := range rules {
+			crns := ruleMatches[r.ID]
+			out.TotalMatch += len(crns)
+			sample := crns
+			if len(sample) > 10 {
+				sample = sample[:10]
+			}
+			out.Rules = append(out.Rules, jsonRuleResult{
+				ID:         r.ID,
+				Action:     r.Action,
+				Severity:   r.Severity,
+				Expression: r.Condition,
+				MatchCount: len(crns),
+				SampleCRNs: sample,
+			})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
 
 	fmt.Printf("  Evaluating %d compiled CEL rule(s) against %d node(s)\n", len(rules), nodeCount)
 	fmt.Printf("  %s\n\n", dim.Render(sourceLabel))
@@ -433,4 +474,39 @@ func runPolicyLint(cmd *cobra.Command, args []string) error {
 		fmt.Println(ok.Render(fmt.Sprintf("  All %d rule(s) passed CEL compilation and lint checks", len(rules))))
 	}
 	return nil
+}
+
+// buildSilentDemoGraph builds the synthetic 10,730-node demo graph without
+// leaking mock/slog output onto stdout (critical for --json and MCP stdio).
+func buildSilentDemoGraph(ctx context.Context) (*graph.Graph, error) {
+	origStdout := os.Stdout
+	origLogOut := log.Writer()
+	origSlog := slog.Default()
+	if devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
+		os.Stdout = devNull
+		defer func() {
+			os.Stdout = origStdout
+			_ = devNull.Close()
+		}()
+	}
+	log.SetOutput(io.Discard)
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	defer func() {
+		log.SetOutput(origLogOut)
+		slog.SetDefault(origSlog)
+	}()
+
+	cfg := config
+	cfg.MockMode = true
+	cfg.Headless = true
+	cfg.JsonLogs = true
+	e, err := engine.New(ctx, engine.WithConfig(cfg), engine.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize demo graph: %w", err)
+	}
+	_, g, _, runErr := e.Run(ctx)
+	if runErr != nil && runErr != engine.ErrPartialResult {
+		return nil, fmt.Errorf("demo graph build failed: %w", runErr)
+	}
+	return g, nil
 }

@@ -133,6 +133,17 @@ func runInit(cmd *cobra.Command, args []string) {
 	}
 
 	fmt.Println(ok.Render("  [OK] Config ready at " + filepath.Join(csDir, "config.yaml")))
+
+	// Provision starter CEL policy pack if no policy files exist yet.
+	policyDir := filepath.Join(csDir, "policies")
+	if err := os.MkdirAll(policyDir, 0o755); err == nil {
+		defaultPol := filepath.Join(policyDir, "default.yaml")
+		if _, statErr := os.Stat(defaultPol); os.IsNotExist(statErr) {
+			if writeErr := os.WriteFile(defaultPol, []byte(starterPolicyYAML), 0o644); writeErr == nil {
+				fmt.Println(ok.Render("  [OK] Starter CEL policies ready at " + defaultPol))
+			}
+		}
+	}
 	fmt.Println()
 
 	// Provision stores, directories, and signing keys so the first scan just works.
@@ -142,7 +153,9 @@ func runInit(cmd *cobra.Command, args []string) {
 	}
 	fmt.Println()
 	fmt.Println(dim.Render("Next steps:"))
-	fmt.Println(dim.Render("  cs scan            # scan connected infrastructure"))
-	fmt.Println(dim.Render("  cs tui             # open interactive Horizon dashboard"))
-	fmt.Println(dim.Render("  cs doctor          # verify setup and stores"))
+	fmt.Println(dim.Render("  cs plugin install aws   # install a multi-platform provider plugin (aws, gcp, github)"))
+	fmt.Println(dim.Render("  cs scan                 # run read-only scan + CEL policy evaluation"))
+	fmt.Println(dim.Render("  cs tui                  # open interactive 7-tab Horizon cockpit"))
+	fmt.Println(dim.Render("  cs policy list          # inspect active CEL policy rules"))
+	fmt.Println(dim.Render("  cs mcp config           # connect Claude Code / Cursor / AI agents over local MCP"))
 }

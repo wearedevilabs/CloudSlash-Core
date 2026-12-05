@@ -115,6 +115,7 @@ func init() {
 	rootCmd.AddCommand(UpgradeCmd)
 	rootCmd.AddCommand(WatchCmd)
 	rootCmd.AddCommand(DriftCmd)
+	rootCmd.AddCommand(McpCmd)
 	rootCmd.AddCommand(VersionCmd)
 	rootCmd.SetVersionTemplate(version.Formatted() + "\n")
 }

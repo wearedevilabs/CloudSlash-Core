@@ -4,9 +4,10 @@
 
 # CloudSlash Horizon
 
-**An open-source, local-first infrastructure graph and terminal cockpit for mapping any system, inspecting blast radius, and running safe reversible actions via plugins.**
+**Open-source, local-first infrastructure graph, CEL policy engine, 7-tab Go TUI & local MCP server for AI agents — powered by SDK-free gRPC plugins.**
 
 [![Release](https://img.shields.io/github/v/release/wearedevilabs/CloudSlash-Core?style=flat-square&color=6E9BFF)](https://github.com/wearedevilabs/CloudSlash-Core/releases/latest)
+[![Stars](https://img.shields.io/github/stars/wearedevilabs/CloudSlash-Core?style=flat-square&color=E5B567)](https://github.com/wearedevilabs/CloudSlash-Core/stargazers)
 [![Core License: AGPLv3](https://img.shields.io/badge/core-AGPLv3-blue?style=flat-square)](cloudslash/LICENSE)
 [![SDK License: Apache 2.0](https://img.shields.io/badge/sdk%20%26%20plugins-Apache%202.0-green?style=flat-square)](cloudslash/sdk/LICENSE)
 
@@ -16,9 +17,28 @@
 
 ---
 
-CloudSlash Horizon builds a local BadgerDB dependency graph of any infrastructure you connect — clouds, clusters, repositories, databases, or internal platforms. On top of that unified graph it runs blast-radius traversal, Dinic min-cut network topology, CEL policy checks, cost & ISO/IEC 21031 carbon analysis, and deterministic, reversible operations through its **Safe Autonomous Unwind (S.A.U.)** engine.
+CloudSlash Horizon turns **any** system you connect — clouds, clusters, repositories, databases, or internal platforms — into a local **BadgerDB dependency graph**. On top of that unified graph it runs:
 
-The core binary has **zero cloud-vendor SDK dependencies**. Every target system connects through an isolated gRPC or script plugin built on the Apache-2.0 [Plugin SDK](cloudslash/sdk). Everything runs locally on your machine with zero SaaS IAM keys and no external network calls unless you opt in to [Horizon sync](https://app.cloudslash.dev).
+- **Built-in Local MCP Server (`cs mcp`)** — give Claude Code, Cursor, Windsurf, Antigravity, or Codex a read-only, blast-radius-aware view of your entire infrastructure graph and live CEL evaluator, with **zero cloud keys ever sent to an LLM**.
+- **Real `cel-go` Policy Engine (`cs policy`)** — write, compile, validate, and evaluate Common Expression Language guardrails automatically on every scan (`~/.cloudslash/policies/*.yaml`).
+- **7-Mode Terminal Cockpit (`cs tui`)** — Charm v2 (Bubble Tea v2 + Lip Gloss v2) interactive dashboard for topology, blast radius, cost/waste triage, ISO/IEC 21031 carbon, plans, and live plugin management.
+- **Safe Autonomous Unwind (S.A.U.)** — deterministic dry-run preflight, hard PII/policy blocks, Ed25519 plan verification, and local audit ledger (`~/.cloudslash/audit`).
+- **100% SDK-Free Core** — Core never imports AWS, GCP, Azure, or K8s SDKs. Every platform runs as an isolated gRPC child process built on the **Apache-2.0** [Plugin SDK](cloudslash/sdk) (zero AGPL obligations on your plugins).
+
+```text
+  AWS / GCP / GitHub / K8s / Postgres / Custom Internal APIs
+                         │  (isolated gRPC plugins — Apache-2.0 SDK)
+                         ▼
+       ┌───────────────────────────────────────────────┐
+       │         CloudSlash Core (SDK-Free Go)         │
+       │  BadgerDB Graph · Dinic Min-Cut · cel-go      │
+       │  ISO/IEC 21031 SCI · S.A.U. Plan Compiler     │
+       └──────┬──────────────────┬────────────────┬────┘
+              │                  │                │
+              ▼                  ▼                ▼
+       7-Tab TUI (`cs tui`)  AI MCP (`cs mcp`)  CI Gates (`cs scan --format=sarif`)
+                             Claude · Cursor    GitHub Actions · Drift · Diff
+```
 
 ## Install
 
@@ -28,7 +48,7 @@ The core binary has **zero cloud-vendor SDK dependencies**. Every target system 
 brew install drskyle/tap/cloudslash
 ```
 
-### Universal Installer (macOS & Linux)
+### Universal Installer (macOS & Linux, SHA-256 verified)
 
 ```bash
 curl -fsSL https://cloudslash.dev/install.sh | bash
@@ -43,17 +63,11 @@ make build-core
 # produces bin/cloudslash and bin/cs
 ```
 
-### Upgrading
+Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
-```bash
-cs upgrade
-# or with Homebrew:
-brew upgrade cloudslash
-```
+## 10-Second Quickstart
 
-## 30-Second Quickstart
-
-Try the 7-mode terminal cockpit immediately with synthetic data — no cloud credentials required:
+Explore the 7-tab terminal cockpit immediately offline with the 10,730-node synthetic graph:
 
 ```bash
 cs tui --demo
@@ -62,34 +76,78 @@ cs tui --demo
 Scan real infrastructure locally:
 
 ```bash
-# 1. Initialize ~/.cloudslash config and local store
+# 1. Initialize ~/.cloudslash config, local stores, and starter CEL policies
 cs init
 
-# 2. Install a multi-platform provider plugin from the live registry (aws, gcp, github)
+# 2. Install multi-platform provider plugins from the live registry (aws, gcp, github)
 cs plugin install aws
 
-# 3. Verify local environment and plugins
-cs doctor
-
-# 4. Run a read-only scan
+# 3. Run a read-only scan + CEL policy evaluation
 cs scan
 
-# 5. Open the interactive terminal cockpit (press 7 to manage plugins & toggle active/inactive)
+# 4. Open the interactive 7-tab terminal cockpit (press 7 to browse/toggle plugins)
 cs tui
 ```
 
-## Build & Publish a Plugin
+## Built for the Era of AI: Local MCP Server (`cs mcp`)
 
-Core speaks only generic CRNs (`crn:devi:...`), properties, and graph edges. Launch the interactive plugin creator to scaffold a compiling Go gRPC plugin (complete with `main_test.go`, runnable starter option, and an `AGENTS.md` handbook for humans & AI coding assistants):
+Never paste cloud IAM keys into an AI prompt or let an agent run blind `aws` CLI deletes. Connect Claude Code, Cursor, Windsurf, Antigravity, or Codex directly to your **local, read-only** CloudSlash graph over stdio MCP:
 
 ```bash
-# Interactive wizard: scaffolds, optionally builds & installs, and opens the folder
+# Claude Code (one command)
+claude mcp add cloudslash -- cs mcp
+
+# Or print ready-to-paste JSON for Cursor, Windsurf, Antigravity & Claude Desktop
+cs mcp config
+```
+
+```json
+{
+  "mcpServers": {
+    "cloudslash": {
+      "command": "cs",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+| MCP Tool | What Your AI Agent Can Do (Read-Only & Safe) |
+| :--- | :--- |
+| `cloudslash_graph_summary` | Inspect total nodes, edges, providers, monthly spend, waste & active CEL rules |
+| `cloudslash_query_resources` | Search/filter any node by provider, region, cost threshold, waste flag, or text |
+| `cloudslash_blast_radius` | Compute direct edges + full transitive BFS blast radius before touching a CRN |
+| `cloudslash_evaluate_cel` | Compile & run ad-hoc `cel-go` policy queries live against your graph |
+| `cloudslash_compile_plan` | Compile a reviewable S.A.U. remediation plan JSON (human confirms via `cs remediate`) |
+| `cloudslash_list_plugins` | Inspect installed plugins (active/inactive) and loaded policy packs |
+
+Want to test `cs mcp` before scanning a real cloud? Run `cs mcp --demo`!
+
+## Real CEL Policy Engine (`cs policy`)
+
+Policies in `~/.cloudslash/policies/*.yaml` (plus installed packs and `--rules <file>`) compile through real **`cel-go`** and execute automatically on every `cs scan` and `cs tui` scan:
+
+```bash
+cs policy init                                      # Create starter CEL policy pack (~/.cloudslash/policies/default.yaml)
+cs policy list                                      # List all active policy files & compiled CEL rules
+cs policy validate ~/.cloudslash/policies/default.yaml
+cs policy test ~/.cloudslash/policies/default.yaml --demo
+```
+
+Starter packs for `aws-waste`, `aws-modernization`, `cost-guardrails`, `dev-cleanup`, and `soc2-compliance` live in [`cloudslash-registry/policies/`](cloudslash-registry/policies).
+
+## Build & Publish a Plugin in 60 Seconds (Human & AI-Ready)
+
+Core speaks only generic CRNs (`crn:devi:<provider>:<region>:<service>:<kind>:<account>:<id>`), JSON properties, and graph edges. Run the interactive plugin creator — it scaffolds a compiling Go plugin, unit tests (`main_test.go`), a runnable starter option, and an **`AGENTS.md`** handbook so either you or your AI coding agent can implement `Scan()` for any platform immediately:
+
+```bash
+# Interactive wizard: scaffolds, optionally builds & installs, and opens in Cursor / VS Code / Finder
 cs plugin create my-platform
 
-# Or non-interactive with a runnable starter scan + auto-install:
+# Or one-shot non-interactive with runnable starter + auto-install:
 cs plugin create my-platform --yes --starter --install
 
-# Inspect your new plugin live in the 7-tab TUI:
+# See your new plugin live in the 7-tab TUI:
 cs tui --allow-unsigned
 
 # Cross-compile all 4 OS/arch targets & publish a GitHub Release:
@@ -97,14 +155,16 @@ cd cloudslash-plugin-my-platform
 cs plugin publish --version=v0.1.0
 ```
 
+Anyone can install your published plugin peer-to-peer with `cs plugin install github:<you>/cloudslash-plugin-my-platform`.
+
 ## Repository Layout
 
 | Path | Description | License |
 | :--- | :--- | :--- |
-| [`cloudslash/`](cloudslash/README.md) | Core engine, CLI (`cs`), Charm v2 7-mode cockpit TUI, BadgerDB graph, CEL policy mesh, S.A.U. executor | AGPL-3.0 |
+| [`cloudslash/`](cloudslash/README.md) | Core engine, CLI (`cs`), 7-tab Charm v2 TUI, BadgerDB graph, `cel-go` policy mesh, local MCP server, S.A.U. executor | AGPL-3.0 |
 | [`cloudslash/sdk/`](cloudslash/sdk) | Standalone gRPC protobuf contract, CRN parser, and plugin interfaces (`github.com/DrSkyle/cloudslash-plugin-sdk`) | Apache-2.0 |
-| [`plugins/`](plugins/README.md) | Reference AWS plugin, starter plugins (`azure`, `gcp`, `k8s`, `Linode`, `postgres`), and script plugin runtime | Apache-2.0 |
-| [`cloudslash-registry/`](cloudslash-registry) | Starter CEL policy packs | Apache-2.0 |
+| [`plugins/`](plugins/README.md) | Reference AWS plugin, starter plugins (`azure`, `gcp`, `k8s`, `Linode`, `postgres`), and script runtime | Apache-2.0 |
+| [`cloudslash-registry/`](cloudslash-registry) | Compiled starter CEL policy packs (`aws-waste`, `cost-guardrails`, `soc2-compliance`, `dev-cleanup`, `aws-modernization`) | Apache-2.0 |
 
 ## Development & Releasing
 
@@ -114,7 +174,9 @@ go test ./...
 make build-core
 
 # Ship a new release (GitHub Releases + Homebrew tap):
-make release VERSION=v2.3.1
+make release VERSION=v2.3.5
 ```
+
+If CloudSlash Horizon is useful to you or your team, consider giving the repo a **Star** — it helps other engineers discover local-first, open infrastructure tooling.
 
 See [`cloudslash/README.md`](cloudslash/README.md), [`cloudslash/CONTRIBUTING.md`](cloudslash/CONTRIBUTING.md), [`cloudslash/LICENSING.md`](cloudslash/LICENSING.md), and [`SECURITY.md`](SECURITY.md).

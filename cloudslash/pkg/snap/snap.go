@@ -34,15 +34,27 @@ type Metadata struct {
 type Snapshot struct {
 	Meta  Metadata
 	Nodes []SnapNode
+	Edges []SnapEdge
 }
 
 // SnapNode is a serialisable representation of graph.Node.
 type SnapNode struct {
-	CRN        string
-	Properties map[string]interface{}
-	Cost       float64
-	IsWaste    bool
-	Ignored    bool
+	CRN         string
+	Properties  map[string]interface{}
+	Cost        float64
+	IsWaste     bool
+	Ignored     bool
+	WasteReason string
+	RiskScore   int
+	Traits      []string
+}
+
+// SnapEdge is a serialisable representation of a directed graph edge.
+type SnapEdge struct {
+	SourceCRN string
+	TargetCRN string
+	Type      graph.EdgeType
+	Weight    int
 }
 
 func init() {
@@ -69,17 +81,31 @@ func Save(g *graph.Graph, cacheDir string) error {
 
 	g.Mu.RLock()
 	for n := range g.GetNodes() {
+		srcCRN := n.IDStr()
 		snap.Nodes = append(snap.Nodes, SnapNode{
-			CRN:        n.IDStr(),
-			Properties: safeProps(n.Properties),
-			Cost:       n.Cost,
-			IsWaste:    n.IsWaste,
-			Ignored:    n.Ignored,
+			CRN:         srcCRN,
+			Properties:  safeProps(n.Properties),
+			Cost:        n.Cost,
+			IsWaste:     n.IsWaste,
+			Ignored:     n.Ignored,
+			WasteReason: n.WasteReason,
+			RiskScore:   n.RiskScore,
+			Traits:      append([]string(nil), n.Traits...),
 		})
 		snap.Meta.NodeCount++
 		if n.IsWaste && !n.Ignored {
 			snap.Meta.WasteCount++
 			snap.Meta.TotalSavings += n.Cost
+		}
+		for _, e := range g.GetEdges(n.GraphID) {
+			if target := g.GetNodeByID(e.TargetID); target != nil {
+				snap.Edges = append(snap.Edges, SnapEdge{
+					SourceCRN: srcCRN,
+					TargetCRN: target.IDStr(),
+					Type:      e.Type,
+					Weight:    e.Weight,
+				})
+			}
 		}
 	}
 	g.Mu.RUnlock()
@@ -123,24 +149,7 @@ func Load(cacheDir string) (*graph.Graph, *Metadata, error) {
 		return nil, nil, fmt.Errorf("snap: decode: %w", err)
 	}
 
-	g := graph.NewGraph()
-	for _, sn := range snap.Nodes {
-		parsedCRN, err := crn.Parse(sn.CRN)
-		if err != nil {
-			// Fall back to a synthetic CRN if string is not standard format
-			parsedCRN = crn.New("unknown", "", "snap", "node", "current", sn.CRN)
-		}
-		props := sn.Properties
-		if props == nil {
-			props = make(map[string]interface{})
-		}
-		props["_snap_cost"] = sn.Cost
-		props["_snap_is_waste"] = sn.IsWaste
-		props["_snap_ignored"] = sn.Ignored
-		g.AddNode(parsedCRN, props) //nolint:errcheck — duplicate CRNs are skipped
-	}
-
-	return g, &snap.Meta, nil
+	return restoreSnapshot(&snap), &snap.Meta, nil
 }
 
 // LoadFromPath restores a graph from an explicit file path.
@@ -157,12 +166,18 @@ func LoadFromPath(path string) (*graph.Graph, *Metadata, error) {
 		return nil, nil, fmt.Errorf("snap: decode %s: %w", path, err)
 	}
 
+	return restoreSnapshot(&snap), &snap.Meta, nil
+}
+
+func restoreSnapshot(s *Snapshot) *graph.Graph {
 	g := graph.NewGraph()
-	for _, sn := range snap.Nodes {
+	crnByStr := make(map[string]crn.CRN, len(s.Nodes))
+	for _, sn := range s.Nodes {
 		parsedCRN, err := crn.Parse(sn.CRN)
 		if err != nil {
 			parsedCRN = crn.New("unknown", "", "snap", "node", "current", sn.CRN)
 		}
+		crnByStr[sn.CRN] = parsedCRN
 		props := sn.Properties
 		if props == nil {
 			props = make(map[string]interface{})
@@ -170,10 +185,37 @@ func LoadFromPath(path string) (*graph.Graph, *Metadata, error) {
 		props["_snap_cost"] = sn.Cost
 		props["_snap_is_waste"] = sn.IsWaste
 		props["_snap_ignored"] = sn.Ignored
-		g.AddNode(parsedCRN, props) //nolint:errcheck
+		_ = g.AddNode(parsedCRN, props)
 	}
-
-	return g, &snap.Meta, nil
+	for _, se := range s.Edges {
+		src, okSrc := crnByStr[se.SourceCRN]
+		dst, okDst := crnByStr[se.TargetCRN]
+		if !okSrc || !okDst {
+			continue
+		}
+		edgeType := se.Type
+		if edgeType == "" {
+			edgeType = graph.EdgeTypeUses
+		}
+		_ = g.AddTypedEdge(src, dst, edgeType, se.Weight)
+	}
+	// Drain async opChan so all nodes and edges are materialized before hydrating fields.
+	g.CloseAndWait()
+	g.Mu.Lock()
+	for _, sn := range s.Nodes {
+		if parsed, ok := crnByStr[sn.CRN]; ok {
+			if node := g.GetNode(parsed); node != nil {
+				node.Cost = sn.Cost
+				node.IsWaste = sn.IsWaste
+				node.Ignored = sn.Ignored
+				node.WasteReason = sn.WasteReason
+				node.RiskScore = sn.RiskScore
+				node.Traits = append([]string(nil), sn.Traits...)
+			}
+		}
+	}
+	g.Mu.Unlock()
+	return g
 }
 
 // ListSnapshots returns the names of snapshot files under dir, sorted newest
