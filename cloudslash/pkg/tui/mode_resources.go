@@ -299,18 +299,22 @@ func (d Dashboard) renderResourceInspector(w, h int) string {
 		}, th.BgCanvas, innerW, false))
 	}
 
-	// Docked Footer: Remediation Actions [1]-[9]
+	// Docked Footer: Inspector Actions
 	var actionLines []string
 	actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)))
-	actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("REMEDIATION ACTIONS  (press 1-9 or click)"))
 	if d.detailLoading {
-		actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.StatusInfo).Width(innerW).Render("  "+d.spinner.View()+" Loading plugin actions..."))
+		actionLines = append(actionLines,
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("INSPECTOR ACTIONS"),
+			th.Style(th.BgCanvas).Foreground(th.StatusInfo).Width(innerW).Render("  "+d.spinner.View()+" Loading plugin actions..."),
+		)
 	} else if len(d.detailActions) == 0 {
 		actionLines = append(actionLines,
-			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [1] STAGE    Stage remediation action to local plan"),
-			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [3] GRAPH    Inspect neighbors in Topology [5]"),
+			th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("INSPECTOR ACTIONS  ([Tab] focus inspector)"),
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [a] STAGE     Stage remediation action to local plan"),
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [t] TOPOLOGY  Inspect neighbors in Topology (Tab 5)"),
 		)
 	} else {
+		actionLines = append(actionLines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("REMEDIATION ACTIONS  (press 1-4)"))
 		for i, act := range d.detailActions {
 			if i >= 4 {
 				break

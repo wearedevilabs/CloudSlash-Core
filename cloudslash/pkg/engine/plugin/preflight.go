@@ -5,6 +5,7 @@ package plugin
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 )
 
@@ -42,6 +43,7 @@ func RunPreflightAll(discovered []DiscoveredPlugin) []PreflightResult {
 // to --version before starting a scan.
 func runSinglePreflight(p DiscoveredPlugin) PreflightResult {
 	cmd := exec.Command(p.BinaryPath, "--version")
+	cmd.Env = MinimalBaseEnv(os.Environ())
 	if err := cmd.Run(); err != nil {
 		return PreflightResult{
 			Provider: p.Name,

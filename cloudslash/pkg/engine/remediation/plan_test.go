@@ -95,3 +95,34 @@ func TestPlanFixtureCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPlanRespectsBlockedAndSuggestedAction(t *testing.T) {
+	g := graph.NewGraph()
+	_ = g.AddNode(crn.New("generic", "r1", "logs", "log-group", "acct", "lg-1"), map[string]interface{}{
+		"Reason": "never expire", "suggested_action": "shrink",
+	})
+	_ = g.AddNode(crn.New("generic", "r1", "iam", "user", "acct", "u-review"), map[string]interface{}{
+		"Reason": "old access key", "suggested_action": "review",
+	})
+	_ = g.AddNode(crn.New("generic", "r1", "storage", "vol", "acct", "vol-pii"), map[string]interface{}{
+		"Reason": "idle", "data_classification": "PII",
+	})
+	_ = g.AddNode(crn.New("generic", "r1", "storage", "vol", "acct", "vol-blocked"), map[string]interface{}{
+		"Reason": "idle", "policy_blocked": true,
+	})
+	g.CloseAndWait()
+
+	g.Mu.Lock()
+	for n := range g.Store.GetAllNodes() {
+		n.IsWaste = true
+	}
+	g.Mu.Unlock()
+
+	plan := BuildPlan(g, "core-test")
+	if len(plan.Actions) != 1 {
+		t.Fatalf("expected exactly 1 safe remediable action (lg-1), got %d: %+v", len(plan.Actions), plan.Actions)
+	}
+	if plan.Actions[0].Action != "shrink" || plan.Actions[0].ResourceType != "logs/log-group" {
+		t.Fatalf("expected shrink on logs/log-group, got %+v", plan.Actions[0])
+	}
+}

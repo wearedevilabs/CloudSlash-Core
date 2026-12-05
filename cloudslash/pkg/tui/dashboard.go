@@ -4,10 +4,12 @@
 package tui
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,7 +224,6 @@ func classifyNode(m map[string]interface{}) (verdict, engine string) {
 		return "BLOCK", "Policy"
 	}
 	dc, _ := m["data_classification"].(string)
-	state, _ := m["State"].(string)
 	errRate := toFloat(m["api_error_rate"])
 	sizeGB := toFloat(m["size_gb"])
 	isWaste, _ := m["is_waste"].(bool)
@@ -251,8 +252,6 @@ func classifyNode(m map[string]interface{}) (verdict, engine string) {
 			return "RISK", "Plugin"
 		}
 		return "RISK", "Graph"
-	case state == "available":
-		return "DELETE", "Graph"
 	case errRate > 0.1 || lc == "spot":
 		return "RISK", "Oracle"
 	case sizeGB > 100000:
@@ -804,6 +803,42 @@ func loadRegistryCatalogCmd() tea.Cmd {
 	}
 }
 
+// capturingExecCmd wraps exec.Cmd for tea.Exec while mirroring stderr into an
+// in-memory buffer so the TUI modal shows the real CLI error instead of bare
+// "exit status 1" after returning to the alternate screen.
+type capturingExecCmd struct {
+	cmd       *exec.Cmd
+	stderrBuf bytes.Buffer
+}
+
+func (c *capturingExecCmd) Run() error            { return c.cmd.Run() }
+func (c *capturingExecCmd) SetStdin(r io.Reader)  { c.cmd.Stdin = r }
+func (c *capturingExecCmd) SetStdout(w io.Writer) { c.cmd.Stdout = w }
+func (c *capturingExecCmd) SetStderr(w io.Writer) {
+	if w != nil {
+		c.cmd.Stderr = io.MultiWriter(w, &c.stderrBuf)
+	} else {
+		c.cmd.Stderr = &c.stderrBuf
+	}
+}
+
+func formatCapturedErr(err error, stderr string) error {
+	if err == nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line != "" && !strings.HasPrefix(line, "Run '") {
+			if len(line) > 160 {
+				line = line[:157] + "..."
+			}
+			return fmt.Errorf("%s", line)
+		}
+	}
+	return err
+}
+
 func reviewHorizonPlanCmd(planID string, dryRun bool) tea.Cmd {
 	executable, err := os.Executable()
 	if err != nil {
@@ -813,8 +848,9 @@ func reviewHorizonPlanCmd(planID string, dryRun bool) tea.Cmd {
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
-		return actionProcessMsg{dryRun: dryRun, err: err}
+	runner := &capturingExecCmd{cmd: exec.Command(executable, args...)}
+	return tea.Exec(runner, func(err error) tea.Msg {
+		return actionProcessMsg{dryRun: dryRun, err: formatCapturedErr(err, runner.stderrBuf.String())}
 	})
 }
 
@@ -858,8 +894,9 @@ func revertCRNCmd(crnStr string, dryRun bool) tea.Cmd {
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
-		return revertProcessMsg{scope: crnStr, dryRun: dryRun, err: err}
+	runner := &capturingExecCmd{cmd: exec.Command(executable, args...)}
+	return tea.Exec(runner, func(err error) tea.Msg {
+		return revertProcessMsg{scope: crnStr, dryRun: dryRun, err: formatCapturedErr(err, runner.stderrBuf.String())}
 	})
 }
 
@@ -872,8 +909,9 @@ func revertPlanCmd(planID string, dryRun bool) tea.Cmd {
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
-		return revertProcessMsg{scope: "plan " + planID, dryRun: dryRun, err: err}
+	runner := &capturingExecCmd{cmd: exec.Command(executable, args...)}
+	return tea.Exec(runner, func(err error) tea.Msg {
+		return revertProcessMsg{scope: "plan " + planID, dryRun: dryRun, err: formatCapturedErr(err, runner.stderrBuf.String())}
 	})
 }
 
@@ -886,8 +924,9 @@ func revertLastCmd(dryRun bool) tea.Cmd {
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
-		return revertProcessMsg{scope: "latest intervention", dryRun: dryRun, err: err}
+	runner := &capturingExecCmd{cmd: exec.Command(executable, args...)}
+	return tea.Exec(runner, func(err error) tea.Msg {
+		return revertProcessMsg{scope: "latest intervention", dryRun: dryRun, err: formatCapturedErr(err, runner.stderrBuf.String())}
 	})
 }
 
@@ -931,35 +970,20 @@ func loadConfigCmd() tea.Cmd {
 	}
 }
 
-// buildLocalPlanCmd derives a local remediation plan from the in-process graph
-// (or from the current node rows when constructed without a *graph.Graph).
+// buildLocalPlanCmd delegates plan compilation directly to Core's
+// `remediation.BuildPlan` / `BuildPlanFromCandidates` so CLI, MCP, and TUI
+// share one authoritative engine.
 func buildLocalPlanCmd(g *graph.Graph, waste []*NodeRow) tea.Cmd {
 	return func() tea.Msg {
 		var plan *remediation.Plan
 		if g != nil {
 			plan = remediation.BuildPlan(g, "local-tui")
 		} else {
-			actions := make([]remediation.Action, 0, len(waste))
+			cands := make([]remediation.Candidate, 0, len(waste))
 			for _, n := range waste {
-				reason := wasteReasonFor(n)
-				verb := "delete"
-				if strings.Contains(strings.ToLower(n.Rtype), "instance") || strings.Contains(strings.ToLower(n.Rtype), "cluster") {
-					verb = "stop"
-				}
-				actions = append(actions, remediation.Action{
-					CRN:               n.ID,
-					ResourceType:      n.Rtype,
-					Action:            verb,
-					EstCostSavingsUSD: n.Cost,
-					Reason:            reason,
-				})
+				cands = append(cands, nodeRowToCandidate(n, false))
 			}
-			plan = &remediation.Plan{
-				PlanID:    "local-" + time.Now().UTC().Format("20060102-150405"),
-				CreatedAt: time.Now().UTC().Format(time.RFC3339),
-				CreatedBy: "local-tui",
-				Actions:   actions,
-			}
+			plan = remediation.BuildPlanFromCandidates(cands, "local-tui")
 		}
 		raw, err := json.MarshalIndent(plan, "", "  ")
 		if err != nil {
@@ -1132,8 +1156,9 @@ func reviewActionCmd(path string, dryRun bool) tea.Cmd {
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
-		return actionProcessMsg{dryRun: dryRun, err: err}
+	runner := &capturingExecCmd{cmd: exec.Command(executable, args...)}
+	return tea.Exec(runner, func(err error) tea.Msg {
+		return actionProcessMsg{dryRun: dryRun, err: formatCapturedErr(err, runner.stderrBuf.String())}
 	})
 }
 
@@ -1674,6 +1699,9 @@ func (d *Dashboard) parseNodes(nodes []map[string]interface{}) {
 		verdict, engine := classifyNode(m)
 		id, _ := m["id"].(string)
 		name, _ := m["name"].(string)
+		if name == "" {
+			name, _ = m["Name"].(string)
+		}
 		prov, _ := m["provider_type"].(string)
 		service, _ := m["service"].(string)
 		region, _ := m["region"].(string)
@@ -2158,9 +2186,14 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 		case "s":
 			d.cycleSort()
 			*cmds = append(*cmds, d.setStatus(fmt.Sprintf("Sorted by %s (%s)", d.SortMode, d.getSortOrderStr())))
+		case "w":
+			d.mode = ModeWaste
+			d.cursor = 0
 		case "c":
-			d.UpdateSort("cost")
-			*cmds = append(*cmds, d.setStatus(d.statusMsg))
+			d.mode = ModeCarbon
+			d.cursor = 0
+		case " ", "space":
+			d.toggleExpand()
 		case "n":
 			d.UpdateSort("name")
 			*cmds = append(*cmds, d.setStatus(d.statusMsg))
@@ -2268,6 +2301,10 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				if d.selected != nil {
 					d.subView = "chooseAction"
 				}
+			case "t":
+				d.mode = ModeTopology
+				d.inspectorFocus = false
+				d.selConn = 0
 			case "p":
 				*cmds = append(*cmds, buildLocalPlanCmd(d.graph, d.wasteNodes()))
 			case "e", "x":
@@ -2325,6 +2362,9 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 			if d.detailScroll > 0 {
 				d.detailScroll--
 			}
+		case " ", "space":
+			d.toggleExpand()
+			d.syncSelectedFromCursor(cmds)
 		case "enter":
 			if d.treeCursor >= 0 && d.treeCursor < len(d.visibleNodes) {
 				if d.visibleNodes[d.treeCursor].Resource == nil {
@@ -2377,6 +2417,25 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 			if d.cursor > 0 {
 				d.cursor--
 			}
+		case " ", "space":
+			if len(waste) > 0 && d.cursor < len(waste) {
+				n := waste[d.cursor]
+				staged := d.toggleStageWasteNode(n)
+				count := 0
+				if d.localPlan != nil {
+					count = len(d.localPlan.Actions)
+				}
+				label := nonEmptyOr(n.Name, n.shortID())
+				if staged {
+					*cmds = append(*cmds, d.setStatus(fmt.Sprintf("Selected %s (%d staged · press [p] or [6] to review/apply)", label, count)))
+				} else {
+					*cmds = append(*cmds, d.setStatus(fmt.Sprintf("Deselected %s (%d staged)", label, count)))
+				}
+			}
+		case "c":
+			d.localPlan = nil
+			d.plan = ""
+			*cmds = append(*cmds, d.setStatus("Cleared staged selection"))
 		case "pgdown", "ctrl+d":
 			if len(waste) > 0 {
 				d.cursor = min(len(waste)-1, d.cursor+10)
@@ -2409,7 +2468,14 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 		case "b":
 			d.triggerAutoDecide(cmds)
 		case "p":
-			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, waste))
+			if d.localPlan != nil && len(d.localPlan.Actions) > 0 {
+				d.mode = ModeLedger
+				d.ledgerSection = 0
+				d.cursor = 0
+				*cmds = append(*cmds, d.setStatus(fmt.Sprintf("Reviewing %d selected item(s) — [r] dry-run · [x] apply", len(d.localPlan.Actions))))
+			} else {
+				*cmds = append(*cmds, buildLocalPlanCmd(d.graph, waste))
+			}
 		case "e", "x":
 			if err := d.exportCSV(); err != nil {
 				*cmds = append(*cmds, d.setStatus("Export failed: "+err.Error()))
@@ -2824,7 +2890,7 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				d.pluginCursor--
 			}
 			d.pluginConfirmUninstall = false
-		case " ", "enter":
+		case " ", "space", "enter":
 			if d.pluginSection == 0 {
 				name := d.selectedPluginName()
 				if name != "" {
@@ -2857,6 +2923,23 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				} else if k == "enter" {
 					d.pluginBusy = true
 					*cmds = append(*cmds, d.setStatus("installing "+p.Name+" from registry..."), pluginInstallCmd(p.Name))
+				}
+			}
+		case "a":
+			if d.pluginSection == 0 {
+				if name := d.selectedPluginName(); name != "" {
+					executable, err := os.Executable()
+					if err != nil {
+						*cmds = append(*cmds, d.setStatus("auth failed: "+err.Error()))
+					} else {
+						runner := &capturingExecCmd{cmd: exec.Command(executable, "plugin", "auth", name)}
+						*cmds = append(*cmds, tea.Exec(runner, func(err error) tea.Msg {
+							if err != nil {
+								return statusMsg("auth failed: " + formatCapturedErr(err, runner.stderrBuf.String()).Error())
+							}
+							return statusMsg("updated OS Keychain auth for plugin " + name)
+						}))
+					}
 				}
 			}
 		case "esc":
@@ -3063,35 +3146,28 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 
 // triggerAutoDecide builds a full safe remediation plan from all unblocked waste
 // findings and opens the Autonomous S.A.U. batch confirmation modal.
+// triggerAutoDecide delegates plan compilation straight to Core's remediation
+// engine (`remediation.BuildPlan` / `BuildPlanFromCandidates`) so TUI stays a
+// pure presentation layer over Core.
 func (d *Dashboard) triggerAutoDecide(cmds *[]tea.Cmd) {
-	waste := d.wasteNodes()
-	var actions []remediation.Action
-	for _, n := range waste {
-		if strings.EqualFold(n.Verdict, "BLOCK") {
-			continue
+	var plan *remediation.Plan
+	if d.graph != nil && !d.demoMode {
+		plan = remediation.BuildPlan(d.graph, "cloudslash-sau-auto")
+	} else {
+		waste := d.wasteNodes()
+		cands := make([]remediation.Candidate, 0, len(waste))
+		for _, n := range waste {
+			cands = append(cands, nodeRowToCandidate(n, d.demoMode))
 		}
-		act := strings.ToLower(d.wasteActionLabel(n))
-		actions = append(actions, remediation.Action{
-			CRN:               n.ID,
-			ResourceType:      n.Rtype,
-			Action:            act,
-			EstCostSavingsUSD: n.Cost,
-			Reason:            nonEmptyOr(n.Engine, "s.a.u."),
-		})
+		plan = remediation.BuildPlanFromCandidates(cands, "cloudslash-sau-auto")
 	}
-	if len(actions) == 0 {
-		*cmds = append(*cmds, d.setStatus("No unblocked waste findings available for autonomous execution"))
+	if plan == nil || len(plan.Actions) == 0 {
+		*cmds = append(*cmds, d.setStatus("No remediable waste findings available for autonomous execution"))
 		return
 	}
-	planID := fmt.Sprintf("auto-%s", time.Now().UTC().Format("150405"))
-	if d.localPlan != nil && d.localPlan.PlanID != "" {
-		planID = d.localPlan.PlanID
-	}
-	d.localPlan = &remediation.Plan{
-		PlanID:    planID,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		CreatedBy: "cloudslash-sau-auto",
-		Actions:   actions,
+	d.localPlan = plan
+	if raw, err := json.MarshalIndent(plan, "", "  "); err == nil {
+		d.plan = string(raw)
 	}
 	d.mode = ModeLedger
 	d.ledgerSection = 0
@@ -3100,7 +3176,7 @@ func (d *Dashboard) triggerAutoDecide(cmds *[]tea.Cmd) {
 	d.sauConfirmInput.SetValue("")
 	d.sauConfirmInput.Focus()
 	d.subView = "confirmAction"
-	*cmds = append(*cmds, d.setStatus(fmt.Sprintf("CloudSlash selected %d safe actions (-%s/mo)", len(actions), theme.FormatCurrency(d.localPlanSavings()))))
+	*cmds = append(*cmds, d.setStatus(fmt.Sprintf("CloudSlash selected %d safe actions (-%s/mo)", len(plan.Actions), theme.FormatCurrency(d.localPlanSavings()))))
 }
 
 // ── View ──────────────────────────────────────────────────────────────────────

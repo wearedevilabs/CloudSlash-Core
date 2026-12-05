@@ -14,12 +14,12 @@ const ReleaseName = "horizon"
 const License = "AGPLv3 (Enterprise)"
 const VersionURL = "https://raw.githubusercontent.com/wearedevilabs/CloudSlash-Core/main/VERSION"
 
-// Formatted returns the human-friendly display string: "cloudslash horizon 2.3.0".
+// Formatted returns the human-friendly display string: "cloudslash horizon 2.3.12".
 func Formatted() string {
 	v := strings.TrimPrefix(Current, "v")
 	v = strings.TrimPrefix(v, "horizon-")
-	if v == "" || v == "dev" {
-		v = "2.3.0"
+	if v == "" {
+		v = "dev"
 	}
 	return "cloudslash horizon " + v
 }

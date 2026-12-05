@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -74,7 +73,7 @@ func LoadProviderWithConfig(path string, config PluginClientConfig) (shared.Prov
 		Plugins: map[string]plugin.Plugin{
 			"provider": &shared.ProviderPlugin{},
 		},
-		Cmd:              exec.Command(path),
+		Cmd:              isolatedPluginCmd(path, pluginName),
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		GRPCDialOptions:  dialOpts,
 		Logger:           quietPluginLogger(pluginName),
@@ -160,7 +159,7 @@ func LoadRemediatorWithConfig(path string, config PluginClientConfig) (shared.Re
 		Plugins: map[string]plugin.Plugin{
 			"remediator": &shared.RemediatorPlugin{},
 		},
-		Cmd:              exec.Command(path),
+		Cmd:              isolatedPluginCmd(path, pluginName),
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		GRPCDialOptions:  dialOpts,
 		Logger:           quietPluginLogger(pluginName),

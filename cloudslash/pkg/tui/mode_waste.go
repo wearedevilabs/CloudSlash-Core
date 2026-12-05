@@ -4,10 +4,13 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
 	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
 	"charm.land/lipgloss/v2"
 )
@@ -85,6 +88,71 @@ func (d Dashboard) isResourceStaged(id string) bool {
 		}
 	}
 	return false
+}
+
+// nodeRowToCandidate projects a TUI row into Core's provider-agnostic
+// remediation.Candidate so all safety checks and action-verb resolution happen
+// exclusively inside Core (`pkg/engine/remediation`).
+func nodeRowToCandidate(n *NodeRow, forceWaste bool) remediation.Candidate {
+	resType := n.Rtype
+	if n.Service != "" && n.Rtype != "" && !strings.Contains(n.Rtype, "/") {
+		resType = n.Service + "/" + n.Rtype
+	}
+	isWaste := forceWaste
+	if n.Props != nil {
+		if w, ok := n.Props["is_waste"].(bool); ok {
+			isWaste = w
+		}
+	}
+	return remediation.Candidate{
+		CRN:          n.ID,
+		ResourceType: resType,
+		Cost:         n.Cost,
+		IsWaste:      isWaste,
+		Reason:       wasteReasonFor(n),
+		Props:        n.Props,
+	}
+}
+
+// toggleStageWasteNode adds or removes a single waste node in the local S.A.U.
+// remediation plan when the user presses Space in Tab 3 (Waste), delegating
+// safety and action resolution to Core's remediation engine.
+func (d *Dashboard) toggleStageWasteNode(n *NodeRow) bool {
+	if n == nil {
+		return false
+	}
+	if d.localPlan == nil {
+		d.localPlan = &remediation.Plan{
+			PlanID:    "local-" + time.Now().UTC().Format("20060102-150405"),
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+			CreatedBy: "local-tui",
+		}
+	}
+	for i, a := range d.localPlan.Actions {
+		if a.CRN == n.ID {
+			d.localPlan.Actions = append(d.localPlan.Actions[:i], d.localPlan.Actions[i+1:]...)
+			if len(d.localPlan.Actions) == 0 {
+				d.localPlan = nil
+				d.plan = ""
+			} else if raw, err := json.MarshalIndent(d.localPlan, "", "  "); err == nil {
+				d.plan = string(raw)
+			}
+			return false
+		}
+	}
+
+	act, ok := remediation.ActionForCandidate(nodeRowToCandidate(n, true))
+	if !ok {
+		if len(d.localPlan.Actions) == 0 {
+			d.localPlan = nil
+		}
+		return false
+	}
+	d.localPlan.Actions = append(d.localPlan.Actions, act)
+	if raw, err := json.MarshalIndent(d.localPlan, "", "  "); err == nil {
+		d.plan = string(raw)
+	}
+	return true
 }
 
 func (d Dashboard) renderMode3(h int) string {

@@ -42,6 +42,7 @@ type PluginManifest struct {
 	Capabilities struct {
 		Items []Capability
 	}
+	Auth        *sdkmanifest.AuthSpec
 	Permissions map[string]map[string][]string
 	Signature   string
 }
@@ -75,9 +76,10 @@ func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 		Description      string   `yaml:"description"`
 		Author           string   `yaml:"author"`
 		License          string   `yaml:"license"`
-		Provider         any      `yaml:"provider"`
-		Capabilities     any      `yaml:"capabilities"`
-		SupportedRegions []string `yaml:"supported_regions"`
+		Provider         any                   `yaml:"provider"`
+		Capabilities     any                   `yaml:"capabilities"`
+		SupportedRegions []string              `yaml:"supported_regions"`
+		Auth             *sdkmanifest.AuthSpec `yaml:"auth"`
 	}
 	if err := yaml.Unmarshal(data, &y); err != nil {
 		return nil, fmt.Errorf("parse manifest.yaml: %w", err)
@@ -87,7 +89,7 @@ func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 	}
 	pm := &PluginManifest{
 		Name: y.Name, Version: y.Version, Type: "scanner", Author: y.Author,
-		License: y.License, Description: y.Description,
+		License: y.License, Description: y.Description, Auth: y.Auth,
 	}
 	switch pv := y.Provider.(type) {
 	case string:
@@ -145,6 +147,7 @@ func parsePluginJSON(data []byte) (*PluginManifest, error) {
 		Type:                 m.Type,
 		Description:          m.Description,
 		CloudSlashMinVersion: m.CloudSlashMinVersion,
+		Auth:                 m.Auth,
 		Signature:            m.Signature,
 	}
 

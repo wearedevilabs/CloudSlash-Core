@@ -266,19 +266,45 @@ func (d Dashboard) renderLedgerLeft(w, h int) string {
 		} else {
 			lines = append(lines,
 				th.RenderRow([]theme.Cell{
+					{Text: "PLAN / RESOURCE", Width: max(18, innerW-32), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "WAS", Width: 9, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
 					{Text: "STATE", Width: 11, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
-					{Text: "WAS", Width: 8, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
-					{Text: "TARGET", Width: max(12, innerW-33), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
-					{Text: "ROLLBACK", Width: 10, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "ACTION", Width: 10, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
 				}, th.BgCanvas, innerW, false),
 				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
 			)
-			listH := max(1, innerH-4)
+			// Pre-count resources & reversible items per PlanID for clean Plan -> Resources headers.
+			planTotal := make(map[string]int)
+			planRev := make(map[string]int)
+			for _, capItem := range d.sauCapsules {
+				pid := nonEmptyOr(capItem.PlanID, "single-resource")
+				planTotal[pid]++
+				if !capItem.Reverted {
+					planRev[pid]++
+				}
+			}
+
 			cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
-			start, end := scrollWindow(cur, len(d.sauCapsules), listH)
-			for i := start; i < end; i++ {
-				c := d.sauCapsules[i]
+			type capVisualRow struct {
+				isHeader bool
+				capIdx   int
+				line     string
+			}
+			var vrows []capVisualRow
+			selVisualIdx := 0
+			lastPlan := ""
+			for i, c := range d.sauCapsules {
+				pid := nonEmptyOr(c.PlanID, "single-resource")
+				if pid != lastPlan {
+					lastPlan = pid
+					hdrText := fmt.Sprintf("▾ PLAN %s  (%d resource(s) · %d reversible)  [v] Revert Plan", pid, planTotal[pid], planRev[pid])
+					hdrStyle := th.Style(th.BgSurface).Foreground(th.AccentPrimary).Bold(true).Width(innerW)
+					vrows = append(vrows, capVisualRow{isHeader: true, capIdx: -1, line: hdrStyle.Render(fitLine(hdrText, innerW))})
+				}
 				sel := i == cur
+				if sel {
+					selVisualIdx = len(vrows)
+				}
 				rowBg := th.BgCanvas
 				if sel {
 					rowBg = th.BgSelection
@@ -286,18 +312,42 @@ func (d Dashboard) renderLedgerLeft(w, h int) string {
 						rowBg = th.BgSelectionUnfocused
 					}
 				}
+				branch := "  ├─ "
+				if i == len(d.sauCapsules)-1 || nonEmptyOr(d.sauCapsules[i+1].PlanID, "single-resource") != pid {
+					branch = "  └─ "
+				}
 				stLabel := "REVERSIBLE"
 				stFg := th.StatusFlag
 				if c.Reverted {
 					stLabel = "REVERTED"
 					stFg = th.StatusOptimal
 				}
-				lines = append(lines, th.RenderRow([]theme.Cell{
+				targetW := max(12, innerW-32)
+				resText := branch + shortCRNTarget(c.CRN, max(8, targetW-5))
+				actLabel := "[u] UNDO"
+				if c.Reverted {
+					actLabel = "DONE"
+				}
+				rendered := th.RenderRow([]theme.Cell{
+					{Text: resText, Width: targetW, Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+					{Text: strings.ToUpper(c.Action), Width: 9, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
 					{Text: stLabel, Width: 11, Style: th.Style(rowBg).Foreground(stFg).Bold(true)},
-					{Text: strings.ToUpper(c.Action), Width: 8, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
-					{Text: shortCRNTarget(c.CRN, max(12, innerW-33)), Width: max(12, innerW-33), Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
-					{Text: strings.ToUpper(nonEmptyOr(c.RollbackAction, "rollback")), Width: 10, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.AccentPrimary).Bold(sel)},
-				}, rowBg, innerW, sel))
+					{Text: actLabel, Width: 10, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.AccentPrimary).Bold(sel)},
+				}, rowBg, innerW, sel)
+				vrows = append(vrows, capVisualRow{isHeader: false, capIdx: i, line: rendered})
+			}
+
+			listH := max(1, innerH-4)
+			start, end := scrollWindow(selVisualIdx, len(vrows), listH)
+			// Ensure the active plan's header stays visible right above the selected row when possible.
+			if start > 0 && start < len(vrows) && !vrows[start].isHeader && vrows[start-1].isHeader {
+				start--
+				if end-start > listH {
+					end = start + listH
+				}
+			}
+			for i := start; i < end; i++ {
+				lines = append(lines, vrows[i].line)
 			}
 		}
 

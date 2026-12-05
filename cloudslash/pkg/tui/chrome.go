@@ -249,11 +249,11 @@ func (d Dashboard) modeKeycaps() [][2]string {
 		return [][2]string{{"j/k", "Move"}, {"Space", "Fold"}, {"Enter", "Inspect"}, {"w", "Waste"}, {"c", "Carbon"}, {":", "Palette"}, {"?", "Help"}}
 	case ModeResources:
 		if d.inspectorFocus {
-			return [][2]string{{"1-4", "Action"}, {"j/k", "Scroll"}, {"Tab", "Tree"}, {"y", "Copy CRN"}, {"/", "Search"}, {":", "Palette"}, {"?", "Help"}}
+			return [][2]string{{"a", "Stage"}, {"t", "Topology"}, {"j/k", "Scroll"}, {"Tab", "Tree"}, {"y", "Copy CRN"}, {"/", "Search"}, {"?", "Help"}}
 		}
 		return [][2]string{{"j/k", "Move"}, {"Space", "Fold"}, {"Tab", "Inspector"}, {"/", "Search"}, {"s", "Sort"}, {":", "Palette"}, {"?", "Help"}}
 	case ModeWaste:
-		return [][2]string{{"j/k", "Move"}, {"a", "Stage"}, {"b", "Auto-Decide"}, {"p", "Build Plan"}, {"/", "Filter"}, {"g", "Group"}, {"Enter", "Inspect"}, {"?", "Help"}}
+		return [][2]string{{"j/k", "Move"}, {"Space", "Select"}, {"p", "Review Plan"}, {"c", "Clear"}, {"b", "Auto-Decide"}, {"/", "Filter"}, {"Enter", "Inspect"}, {"?", "Help"}}
 	case ModeCarbon:
 		return [][2]string{{"j/k", "Move"}, {"s", "Sort"}, {"Enter", "Inspect"}, {":", "Palette"}, {"?", "Help"}}
 	case ModeTopology:

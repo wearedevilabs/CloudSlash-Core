@@ -155,6 +155,7 @@ func initPluginSection_0() {
 	PluginCmd.AddCommand(pluginListCmd)
 	PluginCmd.AddCommand(pluginEnableCmd)
 	PluginCmd.AddCommand(pluginDisableCmd)
+	PluginCmd.AddCommand(pluginAuthCmd)
 	PluginCmd.AddCommand(pluginUninstallCmd)
 	PluginCmd.AddCommand(pluginOutdatedCmd)
 	PluginCmd.AddCommand(pluginUpdateCmd)
@@ -317,6 +318,8 @@ clean:
 	rm -f $(BINARY)
 `, pluginName, name, name)
 
+	envPrefix := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+
 	// manifest.yaml — used by `cs plugin publish` and `cs plugin verify`
 	manifestYAML := fmt.Sprintf(`name: %s
 version: 0.1.0
@@ -329,7 +332,15 @@ tags:
   - %s
   - %s
 cloudslash_min_version: "2.0.0"
-`, name, opts.Description, opts.Author, opts.Author, pluginName, name, opts.Category)
+auth:
+  summary: "Authenticate %s using an OS Keychain token (run: cs plugin auth %s)."
+  env_vars:
+    - %s_*
+  methods:
+    - type: secret
+      label: "%s API Token (stored encrypted in OS Keychain)"
+      env_var: %s_TOKEN
+`, name, opts.Description, opts.Author, opts.Author, pluginName, name, opts.Category, displayName, name, envPrefix, displayName, envPrefix)
 
 	// plugin.json — manifest v2, the npm-style distribution manifest.
 	// `cs plugin publish --version=v0.1.0` automatically fills real SHA-256 digests and uploads all 4 platforms.
@@ -341,6 +352,17 @@ cloudslash_min_version: "2.0.0"
   "description": %q,
   "author": { "name": %q },
   "tags": [%q, %q],
+  "auth": {
+    "summary": "Authenticate %s using an OS Keychain token (run: cs plugin auth %s).",
+    "env_vars": ["%s_*"],
+    "methods": [
+      {
+        "type": "secret",
+        "label": "%s API Token (stored encrypted in OS Keychain)",
+        "env_var": "%s_TOKEN"
+      }
+    ]
+  },
   "capabilities": { "discovery": true, "remediation": true },
   "cloudslash_min_version": "2.0.0",
   "entrypoints": {
@@ -353,7 +375,9 @@ cloudslash_min_version: "2.0.0"
     { "platform": "darwin/arm64", "url": "https://github.com/%s/%s/releases/download/v0.1.0/%s_darwin_arm64", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
   ]
 }
-`, name, opts.Description, opts.Author, name, opts.Category, pluginName,
+`, name, opts.Description, opts.Author, name, opts.Category,
+		displayName, name, envPrefix, displayName, envPrefix,
+		pluginName,
 		opts.Author, pluginName, pluginName,
 		opts.Author, pluginName, pluginName,
 		opts.Author, pluginName, pluginName,
@@ -793,6 +817,8 @@ func runRegistryInstallByName(ctx context.Context, name string) error {
 			fmt.Println(dim.Render("  Source: peer-to-peer from GitHub (not registry-verified)."))
 		}
 		fmt.Println(ok.Render(fmt.Sprintf("  Installed %s %s (%s)", res.Manifest.Name, res.Manifest.Version, res.Manifest.Type)))
+		fmt.Println(dim.Render("  Sandbox: strict per-plugin env isolation (" + strings.Join(ops.InspectPluginAuth(res.Manifest.Name).AllowedEnv, ", ") + ")"))
+		fmt.Println(dim.Render("  Connect: " + ops.PluginConnectHint(res.Manifest.Name)))
 		fmt.Println(dim.Render("  The plugin is discovered automatically on the next scan."))
 	case res.DestPath != "":
 		fmt.Println(ok.Render(fmt.Sprintf("  Installed plugin to %s", res.DestPath)))

@@ -189,7 +189,7 @@ func runScan(cmd *cobra.Command, args []string) {
 		// Surface skipped/unauthenticated plugins clearly if this was a partial multi-plugin scan.
 		if g != nil && g.Metadata.Partial && len(g.Metadata.FailedScopes) > 0 && scanFormat != "json" {
 			for _, fs := range g.Metadata.FailedScopes {
-				fmt.Fprintf(os.Stderr, "  ⚠ skipped %s: %s\n", fs.Scope, summarizePluginErr(fs.Error))
+				fmt.Fprintf(os.Stderr, "  ⚠ skipped %s: %s (%s)\n", fs.Scope, summarizePluginErr(fs.Error), ops.PluginConnectHint(fs.Scope))
 			}
 			fmt.Fprintln(os.Stderr)
 		}
@@ -361,12 +361,14 @@ func printCleanScanFailure(runErr error) {
 			prov := strings.TrimSpace(line[:colon])
 			rest := strings.TrimSpace(line[colon+1:])
 			fmt.Fprintf(os.Stderr, "  ✗ %-10s %s\n", prov, summarizePluginErr(rest))
+			fmt.Fprintf(os.Stderr, "               → %s\n", ops.PluginConnectHint(prov))
 		} else {
 			fmt.Fprintf(os.Stderr, "  ✗ %s\n", summarizePluginErr(line))
 		}
 	}
 	fmt.Fprintln(os.Stderr, "\nTips:")
-	fmt.Fprintln(os.Stderr, "  • Run a single plugin:    cs scan -p <plugin>")
-	fmt.Fprintln(os.Stderr, "  • Disable unused plugin:  cs plugin disable <plugin>")
-	fmt.Fprintln(os.Stderr, "  • Try offline demo TUI:   cs tui --demo")
+	fmt.Fprintln(os.Stderr, "  • Connect a plugin safely: cs plugin auth <plugin>")
+	fmt.Fprintln(os.Stderr, "  • Run a single plugin:     cs scan -p <plugin>")
+	fmt.Fprintln(os.Stderr, "  • Disable unused plugin:   cs plugin disable <plugin>")
+	fmt.Fprintln(os.Stderr, "  • Try offline demo TUI:    cs tui --demo")
 }

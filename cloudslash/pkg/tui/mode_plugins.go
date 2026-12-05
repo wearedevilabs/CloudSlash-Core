@@ -165,10 +165,14 @@ func (d Dashboard) renderMode7(h int) string {
 			th.Style(th.BgSurface).Foreground(th.TextMuted).Width(innerW).Render(fitLine("  No stderr errors captured in ring buffer (plugin stdout/stderr isolated from alt-screen).", innerW)),
 		}
 	} else {
+		authInfo := ops.InspectPluginAuth(selP.Name)
+		sandboxSpec := strings.Join(authInfo.AllowedEnv, ", ")
 		footLines = []string{
-			th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(fitLine("PLUGIN DETAIL · "+theme.Sanitize(selP.Name)+"  ([Space/Enter] Toggle Active/Inactive)", innerW)),
+			th.Style(th.BgSurface).Foreground(th.TextPrimary).Bold(true).Width(innerW).Render(
+				fitLine(fmt.Sprintf("PLUGIN DETAIL · %s · Env Sandbox [%s]  ([Space] Toggle · [a] Auth)", theme.Sanitize(selP.Name), sandboxSpec), innerW),
+			),
 			th.Style(th.BgSurface).Foreground(th.TextSecondary).Width(innerW).Render(
-				fitLine(fmt.Sprintf("  Source: %s  ·  [h] Registry  [i] Install  [o] Outdated  [u] Update  [l] Logs  [x] Uninstall", nonEmptyOr(selP.Source, "local")), innerW),
+				fitLine(fmt.Sprintf("  Connect: %s  ·  [h] Registry  [i] Install  [o] Outdated  [u] Update  [x] Uninstall", ops.PluginConnectHint(selP.Name)), innerW),
 			),
 		}
 	}

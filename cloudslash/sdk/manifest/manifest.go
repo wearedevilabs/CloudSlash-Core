@@ -56,6 +56,9 @@ type Manifest struct {
 	// Connections describes provider-neutral setup flows that a UI may render.
 	// Cloud-specific field names and instructions belong to the plugin.
 	Connections []ConnectionMethod `json:"connections,omitempty"`
+	// Auth declares the plugin's authentication instructions and strict
+	// environment-variable allowlist enforced by Core's per-plugin env sandbox.
+	Auth *AuthSpec `json:"auth,omitempty" yaml:"auth,omitempty"`
 	// Permissions declares requested actions per provider. These declarations
 	// alone do not guarantee least privilege or a supported policy renderer.
 	Permissions map[string]PermissionSet `json:"permissions,omitempty"`
@@ -114,6 +117,29 @@ type ConnectionField struct {
 type ConnectionOption struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
+}
+
+// AuthSpec declares how a user connects this plugin and which environment
+// variables Core's per-plugin sandbox is allowed to pass into the child process.
+// Core strips all other host environment variables so plugins can never sniff
+// credentials belonging to other providers or tools.
+type AuthSpec struct {
+	Summary string       `json:"summary,omitempty" yaml:"summary,omitempty"`
+	EnvVars []string     `json:"env_vars,omitempty" yaml:"env_vars,omitempty"`
+	Methods []AuthMethod `json:"methods,omitempty" yaml:"methods,omitempty"`
+}
+
+// AuthMethod describes one recommended way to authenticate a plugin.
+// Type is "cli" (ambient SSO/CLI login — zero static keys), "secret" (stored
+// in the OS Keychain via `cs plugin auth <name>`), or "env" (CI env var).
+type AuthMethod struct {
+	Type     string   `json:"type" yaml:"type"`
+	Label    string   `json:"label" yaml:"label"`
+	LoginCmd string   `json:"login_cmd,omitempty" yaml:"login_cmd,omitempty"`
+	CheckCmd string   `json:"check_cmd,omitempty" yaml:"check_cmd,omitempty"`
+	EnvVar   string   `json:"env_var,omitempty" yaml:"env_var,omitempty"`
+	Scopes   []string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	DocsURL  string   `json:"docs_url,omitempty" yaml:"docs_url,omitempty"`
 }
 
 // Person identifies a plugin author.
