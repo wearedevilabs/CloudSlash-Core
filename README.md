@@ -19,7 +19,7 @@
 
 CloudSlash Horizon turns **any** system you connect — clouds, clusters, repositories, databases, or internal platforms — into a local **BadgerDB dependency graph**. On top of that unified graph it runs:
 
-- **Built-in Local MCP Server (`cs mcp`)** — give Claude Code, Cursor, Windsurf, Antigravity, or Codex a read-only, blast-radius-aware view of your entire infrastructure graph and live CEL evaluator, with **zero cloud keys ever sent to an LLM**.
+- **Built-in Local MCP Server (`cs mcp`)** — give Claude Code, Cursor, Windsurf, Antigravity, or Codex a read-only, blast-radius-aware view of your entire infrastructure graph and live CEL evaluator, with **zero provider credentials ever sent to an LLM**.
 - **Real `cel-go` Policy Engine (`cs policy`)** — write, compile, validate, and evaluate Common Expression Language guardrails automatically on every scan (`~/.cloudslash/policies/*.yaml`).
 - **7-Mode Terminal Cockpit (`cs tui`)** — Charm v2 (Bubble Tea v2 + Lip Gloss v2) interactive dashboard for topology, blast radius, cost/waste triage, ISO/IEC 21031 carbon, plans, and live plugin management.
 - **Safe Autonomous Unwind (S.A.U.) & Rollback (`cs revert`)** — deterministic dry-run preflight, hard PII/policy blocks, Ed25519 plan verification, opaque **S.A.U. State Capsules** (`~/.cloudslash/sau/capsules/`), automatic mid-plan Saga rollback (`--rollback-on-failure`), and single-resource or whole-plan LIFO undo in both CLI (`cs revert`) and TUI Tab 6 (`[D] Rollback Capsules`).
@@ -91,7 +91,7 @@ cs tui
 
 ## Built for the Era of AI: Local MCP Server (`cs mcp`)
 
-Never paste cloud IAM keys into an AI prompt or let an agent run blind `aws` CLI deletes. Connect Claude Code, Cursor, Windsurf, Antigravity, or Codex directly to your **local, read-only** CloudSlash graph over stdio MCP:
+Never paste provider credentials or API tokens into an AI prompt, or let an agent run blind destructive CLI commands. Connect Claude Code, Cursor, Windsurf, Antigravity, or Codex directly to your **local, read-only** CloudSlash graph over stdio MCP:
 
 ```bash
 # Claude Code (one command)
@@ -121,7 +121,7 @@ cs mcp config
 | `cloudslash_compile_plan` | Compile a reviewable S.A.U. remediation plan JSON (human confirms via `cs remediate`) |
 | `cloudslash_list_plugins` | Inspect installed plugins (active/inactive) and loaded policy packs |
 
-Want to test `cs mcp` before scanning a real cloud? Run `cs mcp --demo`!
+Want to test `cs mcp` before connecting any live infrastructure? Run `cs mcp --demo`!
 
 ## Real CEL Policy Engine (`cs policy`)
 
