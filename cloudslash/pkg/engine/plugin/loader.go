@@ -7,17 +7,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"time"
 
+	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 
 	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
 	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
 	"github.com/DrSkyle/cloudslash/v2/pkg/version"
 )
+
+func quietPluginLogger(name string) hclog.Logger {
+	return hclog.New(&hclog.LoggerOptions{
+		Name:   name,
+		Level:  hclog.Error,
+		Output: io.Discard,
+	})
+}
 
 // LoadProvider launches a plugin binary over gRPC and returns a provider client
 // plus the underlying go-plugin client (caller should Kill it when done). Core
@@ -67,6 +77,7 @@ func LoadProviderWithConfig(path string, config PluginClientConfig) (shared.Prov
 		Cmd:              exec.Command(path),
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		GRPCDialOptions:  dialOpts,
+		Logger:           quietPluginLogger(pluginName),
 	})
 
 	rpcClient, err := client.Client()
@@ -152,6 +163,7 @@ func LoadRemediatorWithConfig(path string, config PluginClientConfig) (shared.Re
 		Cmd:              exec.Command(path),
 		AllowedProtocols: []plugin.Protocol{plugin.ProtocolGRPC},
 		GRPCDialOptions:  dialOpts,
+		Logger:           quietPluginLogger(pluginName),
 	})
 
 	rpcClient, err := client.Client()

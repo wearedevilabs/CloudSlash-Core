@@ -80,8 +80,9 @@ type Config struct {
 	OtelEndpoint  string // "http://localhost:4318" or via env
 	SkipTelemetry bool   // Set true if embedding in an app that already has OTEL
 
-	// Plugin security config.
-	AllowUnsignedPlugins bool // Allow execution of unsigned plugins
+	// Plugin security & selection config.
+	AllowUnsignedPlugins bool     // Allow execution of unsigned plugins
+	EnabledPlugins       []string // Optional allowlist of plugin names (empty = all active installed plugins)
 
 	// Dependencies.
 	Logger   *slog.Logger

@@ -31,15 +31,29 @@ func IsRetryableError(err error) bool {
 
 	errStr := err.Error()
 
-	// Authentication errors - these won't succeed on retry
+	// Authentication / credential errors — these will never succeed on retry.
 	authErrors := []string{
 		"authentication",
+		"unauthenticated",
+		"not authenticated",
 		"unauthorized",
 		"access denied",
 		"permission denied",
 		"forbidden",
 		"invalid credentials",
+		"credentials are not usable",
+		"no credentials",
+		"missing credentials",
+		"unable to locate credentials",
+		"failed to refresh cached credentials",
+		"reauthenticate",
+		"token is required",
+		"missing token",
 		"expired token",
+		"expired",
+		"not logged in",
+		"login required",
+		"invalid_grant",
 		"signature mismatch",
 		"security token",
 	}

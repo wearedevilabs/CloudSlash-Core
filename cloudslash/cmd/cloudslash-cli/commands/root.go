@@ -6,6 +6,7 @@ package commands
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine"
 	"github.com/DrSkyle/cloudslash/v2/pkg/telemetry"
@@ -21,19 +22,20 @@ var (
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "cloudslash",
-	Short: "Plugin-first cloud infrastructure scanner and optimizer",
-	Long: `CloudSlash — scan cloud infrastructure through provider plugins,
-build a resource graph, find waste, and plan safe remediation.
-
-Providers are plugins: install one with 'cloudslash plugin install'.`,
-	Version: version.Current,
-	Run:     nil, // Forces help text display
+	Use:   "cs",
+	Short: "Local-first infrastructure graph, CEL policy engine, 7-tab TUI & MCP server",
+	Long: `CloudSlash Horizon — map any platform into a local BadgerDB dependency graph
+via isolated Apache-2.0 gRPC plugins, evaluate real cel-go guardrails, inspect
+blast radius in a 7-tab TUI or local MCP server, and safely reverse changes via S.A.U.`,
+	Version:       version.Current,
+	SilenceErrors: true,
+	SilenceUsage:  true,
+	Run:           nil, // Forces help text display when invoked with no subcommand
 }
 
 var VersionCmd = &cobra.Command{
 	Use:   "version",
-	Short: "Print CloudSlash version",
+	Short: "Print CloudSlash Horizon version",
 	Run: func(cmd *cobra.Command, args []string) {
 		fmt.Println(version.Formatted())
 	},
@@ -41,7 +43,8 @@ var VersionCmd = &cobra.Command{
 
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
+		errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#FF6B6B")).Bold(true)
+		fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("Error:"), err)
 		os.Exit(1)
 	}
 }
@@ -53,11 +56,16 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&config.RequiredTags, "required-tags", "", "Required tags (comma-separated)")
 	rootCmd.PersistentFlags().StringVar(&config.SlackWebhook, "slack-webhook", "", "Slack Webhook URL")
 	rootCmd.PersistentFlags().BoolVarP(&config.Verbose, "verbose", "v", false, "Enable verbose logging")
-	rootCmd.PersistentFlags().BoolVar(&config.JsonLogs, "json", false, "Enable JSON logging (machine mode)")
-	rootCmd.PersistentFlags().StringVar(&config.RulesFile, "rules", "", "Path to YAML policy rules")
-	rootCmd.PersistentFlags().StringVar(&config.HistoryURL, "history-url", "", "S3 URL for Shared History (e.g. s3://bucket/key)")
-	rootCmd.PersistentFlags().StringVar(&config.OutputDir, "output-dir", "cloudslash-out", "Directory for artifacts")
+	rootCmd.PersistentFlags().BoolVar(&config.JsonLogs, "json", false, "Enable JSON output / logging")
+	rootCmd.PersistentFlags().StringVar(&config.RulesFile, "rules", "", "Path to YAML CEL policy rules")
+	rootCmd.PersistentFlags().StringVar(&config.HistoryURL, "history-url", "", "Remote URL for shared history storage")
+	rootCmd.PersistentFlags().StringVar(&config.OutputDir, "output-dir", "cloudslash-out", "Directory for generated artifacts")
 	rootCmd.PersistentFlags().StringVar(&config.OtelEndpoint, "otel-endpoint", "", "OpenTelemetry Exporter Endpoint (HTTP)")
+
+	// Keep legacy global flags functional without cluttering every subcommand's --help output.
+	for _, hiddenFlag := range []string{"tfstate", "required-tags", "slack-webhook", "history-url", "output-dir", "otel-endpoint"} {
+		_ = rootCmd.PersistentFlags().MarkHidden(hiddenFlag)
+	}
 
 	viper.BindPFlag("tfstate", rootCmd.PersistentFlags().Lookup("tfstate"))
 	viper.BindPFlag("required_tags", rootCmd.PersistentFlags().Lookup("required-tags"))
@@ -137,47 +145,124 @@ func initConfig() {
 func renderFutureGlassHelp(cmd *cobra.Command) {
 	titleStyle := lipgloss.NewStyle().
 		Bold(true).
-		Foreground(lipgloss.Color("#00FF99")).
-		MarginBottom(1)
+		Foreground(lipgloss.Color("#00FF99"))
+
+	dimStyle := lipgloss.NewStyle().
+		Foreground(lipgloss.Color("#9D8FB0"))
 
 	flagStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#AAAAAA"))
+		Foreground(lipgloss.Color("#C4C4CC"))
 
 	fmt.Println(titleStyle.Render(fmt.Sprintf("CLOUDSLASH HORIZON %s", version.Current)))
-	fmt.Println("Infrastructure Optimization and Analysis Tool.")
+	if cmd == rootCmd {
+		fmt.Println(dimStyle.Render("Local-first infrastructure graph, cel-go policy engine, 7-tab TUI & MCP server."))
+	} else if desc := strings.TrimSpace(cmd.Long); desc != "" {
+		fmt.Println(desc)
+	} else if cmd.Short != "" {
+		fmt.Println(cmd.Short)
+	}
+	fmt.Println()
 
 	fmt.Println(titleStyle.Render("USAGE"))
 	fmt.Printf("  %s\n\n", cmd.UseLine())
 
-	fmt.Println(titleStyle.Render("COMMANDS"))
+	avail := make([]*cobra.Command, 0)
 	for _, c := range cmd.Commands() {
 		if c.IsAvailableCommand() {
-			fmt.Printf("  %-12s %s\n", c.Name(), c.Short)
+			avail = append(avail, c)
 		}
 	}
-	fmt.Println("")
+	if len(avail) > 0 {
+		fmt.Println(titleStyle.Render("COMMANDS"))
+		if cmd == rootCmd {
+			groups := []struct {
+				label string
+				names []string
+			}{
+				{"Core Workflow", []string{"tui", "scan", "plan", "remediate", "revert", "policy", "mcp"}},
+				{"Plugins & Environment", []string{"plugin", "init", "doctor", "permissions", "config", "upgrade"}},
+				{"Reporting & Sync", []string{"diff", "drift", "audit", "chargeback", "history", "status", "trend", "watch", "login", "logout", "sync", "version"}},
+			}
+			byName := make(map[string]*cobra.Command, len(avail))
+			for _, c := range avail {
+				byName[c.Name()] = c
+			}
+			printed := make(map[string]bool)
+			for _, g := range groups {
+				var rows []*cobra.Command
+				for _, name := range g.names {
+					if c, ok := byName[name]; ok {
+						rows = append(rows, c)
+						printed[name] = true
+					}
+				}
+				if len(rows) == 0 {
+					continue
+				}
+				fmt.Println(dimStyle.Render("  " + g.label))
+				for _, c := range rows {
+					fmt.Printf("    %-13s %s\n", c.Name(), c.Short)
+				}
+				fmt.Println()
+			}
+			var rest []*cobra.Command
+			for _, c := range avail {
+				if !printed[c.Name()] {
+					rest = append(rest, c)
+				}
+			}
+			if len(rest) > 0 {
+				fmt.Println(dimStyle.Render("  Other"))
+				for _, c := range rest {
+					fmt.Printf("    %-13s %s\n", c.Name(), c.Short)
+				}
+				fmt.Println()
+			}
+		} else {
+			for _, c := range avail {
+				fmt.Printf("  %-14s %s\n", c.Name(), c.Short)
+			}
+			fmt.Println()
+		}
+	}
 
-	fmt.Println(titleStyle.Render("EXAMPLES"))
-	fmt.Println("  cloudslash scan                          # Full scan via installed provider plugins")
-	fmt.Println("  cloudslash scan --plan=tfplan.json       # Shift-left scan on Terraform plan diff")
-	fmt.Println("  cloudslash scan --format=sarif           # CI/CD output (also: json, github-pr, github-actions)")
-	fmt.Println("  cloudslash plugin search                 # Find plugins to install")
-	fmt.Println("  cloudslash tui                           # Interactive dashboard")
-	fmt.Println("  cloudslash permissions                   # Print least-privilege IAM policy (for security teams)")
-	fmt.Println("  cloudslash permissions --save policy.json# Save IAM policy to file")
-	fmt.Println("")
+	if cmd == rootCmd {
+		fmt.Println(titleStyle.Render("EXAMPLES"))
+		fmt.Println("  cs tui --demo                      # Explore the 7-tab TUI sandbox offline")
+		fmt.Println("  cs plugin install aws              # Install a verified provider plugin (aws, gcp, github)")
+		fmt.Println("  cs plugin disable github           # Enable/disable installed plugins")
+		fmt.Println("  cs scan -p aws                     # Read-only scan using a specific plugin")
+		fmt.Println("  cs policy init && cs policy test   # Create & run real cel-go policy rules")
+		fmt.Println("  cs revert --plan <plan_id>         # Reverse a single CRN or entire plan via S.A.U.")
+		fmt.Println("  cs mcp config                      # Connect Claude Code, Cursor, or Antigravity via MCP")
+		fmt.Println("  cs plugin create my-platform       # Scaffold a new Go plugin + AGENTS.md handbook")
+		fmt.Println()
+	}
 
-	fmt.Println(titleStyle.Render("FLAGS"))
+	var flagLines []string
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
 		if f.Hidden {
 			return
 		}
-		output := fmt.Sprintf("  --%-15s %s", f.Name, f.Usage)
-		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" {
-			output += fmt.Sprintf(" (default %s)", f.DefValue)
+		nameCol := "--" + f.Name
+		if f.Shorthand != "" {
+			nameCol = fmt.Sprintf("-%s, --%s", f.Shorthand, f.Name)
 		}
-		fmt.Println(flagStyle.Render(output))
+		line := fmt.Sprintf("  %-22s %s", nameCol, f.Usage)
+		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" && f.DefValue != "[]" {
+			line += fmt.Sprintf(" (default %s)", f.DefValue)
+		}
+		flagLines = append(flagLines, flagStyle.Render(line))
 	})
-	fmt.Println("")
+	if len(flagLines) > 0 {
+		fmt.Println(titleStyle.Render("FLAGS"))
+		for _, line := range flagLines {
+			fmt.Println(line)
+		}
+		fmt.Println()
+	}
 
+	if cmd == rootCmd {
+		fmt.Println(dimStyle.Render("Run 'cs <command> --help' for command-specific flags and examples."))
+	}
 }

@@ -364,6 +364,27 @@ func TogglePlugin(name string) (bool, error) {
 	return false, nil
 }
 
+// SetPluginEnabled explicitly enables or disables an installed plugin using the
+// same .disabled marker honored by DiscoverAll() and TUI Mode 7.
+func SetPluginEnabled(name string, enabled bool) error {
+	resolver, err := registry.NewResolver()
+	if err != nil {
+		return err
+	}
+	pluginDir := filepath.Join(resolver.PluginsDir(), name)
+	if info, err := os.Stat(pluginDir); err != nil || !info.IsDir() {
+		return fmt.Errorf("plugin %q is not installed in %s", name, resolver.PluginsDir())
+	}
+	marker := filepath.Join(pluginDir, ".disabled")
+	if enabled {
+		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	return os.WriteFile(marker, []byte("disabled\n"), 0o644)
+}
+
 // Uninstall removes an installed plugin or policy package by name and
 // reports which kind was removed ("plugin" or "policy").
 func Uninstall(name string) (string, error) {

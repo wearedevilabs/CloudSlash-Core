@@ -37,6 +37,7 @@ var (
 	scanRegion         string
 	scanProjectID      string
 	scanSubscriptionID string
+	scanPlugins        []string
 )
 
 // ScanCmd triggers the CI/CD-native shift-left analyzer. It cascades through
@@ -88,6 +89,7 @@ func init() {
 	ScanCmd.Flags().Float64Var(&scanMaxCost, "max-cost", 0, "Maximum monthly cost budget for --fail-on=cost")
 	ScanCmd.Flags().BoolVar(&scanParallel, "parallel", false, "Enable parallel scanning across regions and providers")
 	ScanCmd.Flags().StringVar(&scanRegion, "region", "", "Comma-separated regions to scan (passed through to the provider plugin; empty = plugin default)")
+	ScanCmd.Flags().StringSliceVarP(&scanPlugins, "plugin", "p", nil, "Only run specific plugin(s), e.g. -p aws or -p aws,gcp (default: all active plugins)")
 	ScanCmd.Flags().StringVar(&scanProjectID, "project-id", os.Getenv("GOOGLE_CLOUD_PROJECT"), "GCP project ID (env: GOOGLE_CLOUD_PROJECT)")
 	ScanCmd.Flags().StringVar(&scanSubscriptionID, "subscription-id", os.Getenv("AZURE_SUBSCRIPTION_ID"), "Azure subscription ID (env: AZURE_SUBSCRIPTION_ID)")
 }
@@ -129,6 +131,7 @@ func runScan(cmd *cobra.Command, args []string) {
 		StrictMode:           scanFailOn != "none",
 		MockMode:             config.MockMode,
 		AllowUnsignedPlugins: scanAllowUnsigned,
+		EnabledPlugins:       scanPlugins,
 		Parallel: engine.ParallelConfig{
 			Enabled:        scanParallel || config.Parallel.Enabled,
 			MaxConcurrency: config.Parallel.MaxConcurrency,
@@ -138,22 +141,24 @@ func runScan(cmd *cobra.Command, args []string) {
 		},
 	}
 
-	// Security warning: inform users that plugins run with their privileges
-	fmt.Fprintln(os.Stderr, "⚠️  SECURITY WARNING: CloudSlash plugins run with your full cloud credentials.")
-	fmt.Fprintln(os.Stderr, "   Review plugin source code before execution. Unsigned plugins pose security risks.")
-	fmt.Fprintln(os.Stderr, "")
+	// Only print security banner when running unsigned dev plugins.
+	if scanAllowUnsigned {
+		fmt.Fprintln(os.Stderr, "⚠️  Running with --allow-unsigned (trusted local plugin development mode).")
+	}
 
 	// --json is a convenience alias for --format=json.
 	if scanStreamJSON {
 		scanFormat = "json"
 	}
 
-	// Filter noise from standard outputs so human-readable reports aren't cluttered by info logs.
+	// Keep terminal output crisp; emit structured engine logs only when --verbose or --json is requested.
 	var logger *slog.Logger
-	if scanFormat == "json" {
-		logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	if config.Verbose {
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	} else if scanFormat == "json" {
+		logger = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	} else {
-		logger = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 4}))
 	}
 
 	e, err := engine.New(ctx,
@@ -178,14 +183,17 @@ func runScan(cmd *cobra.Command, args []string) {
 	} else {
 		_, fullGraph, _, runErr := e.Run(ctx)
 		if runErr != nil {
-			if isCredentialError(runErr) {
-				fmt.Fprintln(os.Stderr, "No target infrastructure credentials found. Run 'cloudslash init' or configure provider tokens.")
-				os.Exit(1)
-			}
-			fmt.Fprintf(os.Stderr, "Scan failed: %v\n", runErr)
+			printCleanScanFailure(runErr)
 			os.Exit(1)
 		}
 		g = fullGraph
+		// Surface skipped/unauthenticated plugins clearly if this was a partial multi-plugin scan.
+		if g != nil && g.Metadata.Partial && len(g.Metadata.FailedScopes) > 0 && scanFormat != "json" {
+			for _, fs := range g.Metadata.FailedScopes {
+				fmt.Fprintf(os.Stderr, "  ⚠ skipped %s: %s\n", fs.Scope, summarizePluginErr(fs.Error))
+			}
+			fmt.Fprintln(os.Stderr)
+		}
 	}
 	if scanPlanFile == "" {
 		home, _ := os.UserHomeDir()
@@ -294,14 +302,22 @@ func isCredentialError(err error) bool {
 	msg := strings.ToLower(err.Error())
 	credPatterns := []string{
 		"no valid credential",
+		"credentials are not usable",
 		"credentials not found",
 		"unable to locate credentials",
 		"could not find default credentials",
+		"failed to refresh cached credentials",
+		"token is required",
+		"missing token",
+		"reauthenticate",
+		"not logged in",
+		"not authenticated",
+		"unauthenticated",
+		"unauthorized",
 		"authorization",
 		"accessdenied",
 		"invalid_client",
 		"authenticationfailed",
-		"no such host",
 		"no credentials",
 		"missing credentials",
 	}
@@ -311,4 +327,47 @@ func isCredentialError(err error) bool {
 		}
 	}
 	return false
+}
+
+func summarizePluginErr(raw string) string {
+	low := strings.ToLower(raw)
+	switch {
+	case strings.Contains(low, "token is required") || strings.Contains(low, "missing token"):
+		return "not authenticated (provider token missing)"
+	case strings.Contains(low, "credentials are not usable") || strings.Contains(low, "failed to refresh cached credentials") || strings.Contains(low, "no valid credential") || strings.Contains(low, "no credentials") || strings.Contains(low, "unable to locate credentials"):
+		return "not authenticated (no usable credentials found — sign in and retry)"
+	case strings.Contains(low, "accessdenied") || strings.Contains(low, "access denied"):
+		return "permission denied"
+	default:
+		if idx := strings.Index(raw, "desc = "); idx >= 0 {
+			raw = raw[idx+len("desc = "):]
+		}
+		if len(raw) > 140 {
+			raw = raw[:137] + "..."
+		}
+		return raw
+	}
+}
+
+func printCleanScanFailure(runErr error) {
+	lines := strings.Split(runErr.Error(), "\n")
+	fmt.Fprintln(os.Stderr, "\nScan could not complete:")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		// Extract "provider: ..." prefix if present
+		if colon := strings.Index(line, ":"); colon > 0 && colon < 24 {
+			prov := strings.TrimSpace(line[:colon])
+			rest := strings.TrimSpace(line[colon+1:])
+			fmt.Fprintf(os.Stderr, "  ✗ %-10s %s\n", prov, summarizePluginErr(rest))
+		} else {
+			fmt.Fprintf(os.Stderr, "  ✗ %s\n", summarizePluginErr(line))
+		}
+	}
+	fmt.Fprintln(os.Stderr, "\nTips:")
+	fmt.Fprintln(os.Stderr, "  • Run a single plugin:    cs scan -p <plugin>")
+	fmt.Fprintln(os.Stderr, "  • Disable unused plugin:  cs plugin disable <plugin>")
+	fmt.Fprintln(os.Stderr, "  • Try offline demo TUI:   cs tui --demo")
 }

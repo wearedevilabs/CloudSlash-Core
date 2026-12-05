@@ -35,12 +35,14 @@ var (
 	tuiDemo          bool
 	tuiAllowUnsigned bool
 	tuiASCII         bool
+	tuiPlugins       []string
 )
 
 func init() {
 	TuiCmd.Flags().BoolVar(&tuiDemo, "demo", false, "Explore the dashboard with a clearly-labelled synthetic demo environment (no provider credentials needed)")
 	TuiCmd.Flags().BoolVar(&tuiAllowUnsigned, "allow-unsigned", false, "Allow execution of unsigned local plugins (for plugin development)")
 	TuiCmd.Flags().BoolVar(&tuiASCII, "ascii", false, "Use 1-cell ASCII fallback glyphs instead of Unicode geometric marks")
+	TuiCmd.Flags().StringSliceVarP(&tuiPlugins, "plugin", "p", nil, "Only run specific plugin(s), e.g. -p aws (default: all active plugins)")
 }
 
 func runTUI(cmd *cobra.Command) {
@@ -48,6 +50,7 @@ func runTUI(cmd *cobra.Command) {
 	baseCfg.Headless = false
 	baseCfg.JsonLogs = false
 	baseCfg.AllowUnsignedPlugins = tuiAllowUnsigned
+	baseCfg.EnabledPlugins = tuiPlugins
 
 	scanFn := func(ctx context.Context, demo bool) (*graph.Graph, error) {
 		cfg := baseCfg

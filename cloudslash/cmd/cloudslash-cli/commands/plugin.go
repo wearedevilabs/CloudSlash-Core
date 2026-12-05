@@ -96,6 +96,34 @@ var pluginUninstallCmd = &cobra.Command{
 	RunE:  runRegistryUninstall,
 }
 
+var pluginEnableCmd = &cobra.Command{
+	Use:   "enable <name>",
+	Short: "Enable a disabled plugin so scans include it",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		name := strings.ToLower(strings.TrimSpace(args[0]))
+		if err := ops.SetPluginEnabled(name, true); err != nil {
+			return err
+		}
+		fmt.Printf("  ✓ Enabled plugin %q (will run on next scan)\n", name)
+		return nil
+	},
+}
+
+var pluginDisableCmd = &cobra.Command{
+	Use:   "disable <name>",
+	Short: "Disable an installed plugin without uninstalling it",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		name := strings.ToLower(strings.TrimSpace(args[0]))
+		if err := ops.SetPluginEnabled(name, false); err != nil {
+			return err
+		}
+		fmt.Printf("  ✓ Disabled plugin %q (skipped on scans; re-enable with 'cs plugin enable %s')\n", name, name)
+		return nil
+	},
+}
+
 var pluginOutdatedCmd = &cobra.Command{
 	Use:   "outdated",
 	Short: "List installed plugins with newer versions available",
@@ -125,6 +153,8 @@ func initPluginSection_0() {
 	PluginCmd.AddCommand(pluginSearchCmd)
 	PluginCmd.AddCommand(pluginInstallCmd)
 	PluginCmd.AddCommand(pluginListCmd)
+	PluginCmd.AddCommand(pluginEnableCmd)
+	PluginCmd.AddCommand(pluginDisableCmd)
 	PluginCmd.AddCommand(pluginUninstallCmd)
 	PluginCmd.AddCommand(pluginOutdatedCmd)
 	PluginCmd.AddCommand(pluginUpdateCmd)
@@ -822,8 +852,14 @@ func runRegistryList(cmd *cobra.Command, args []string) error {
 			seenPlugins[normName] = true
 
 			status := dim.Render("installed")
-			if loadedSet[normName] {
-				status = okStyle.Render("loaded")
+			if e.IsDir() {
+				if _, dErr := os.Stat(filepath.Join(pluginDir, e.Name(), ".disabled")); dErr == nil {
+					status = dim.Render("disabled")
+				} else if loadedSet[normName] {
+					status = okStyle.Render("active")
+				}
+			} else if loadedSet[normName] {
+				status = okStyle.Render("active")
 			}
 			fmt.Printf("  %-22s %s  %s\n", pluginName, pluginBadge.Render("plugin"), status)
 			found = true

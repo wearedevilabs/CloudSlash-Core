@@ -220,11 +220,34 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 
 		// Only run scan if NOT doing Time Travel
 		if e.config.Time == "" {
-			// Discover every installed provider binary and scan each one.
+			// Discover every installed provider binary and optionally filter by --plugin.
 			discovered := engineplugin.DiscoverAll()
 			if len(discovered) == 0 {
 				done <- fmt.Errorf("no provider plugins discovered")
 				return
+			}
+			if len(e.config.EnabledPlugins) > 0 {
+				want := make(map[string]bool, len(e.config.EnabledPlugins))
+				for _, raw := range e.config.EnabledPlugins {
+					for _, part := range strings.Split(raw, ",") {
+						if p := strings.ToLower(strings.TrimSpace(part)); p != "" {
+							want[p] = true
+						}
+					}
+				}
+				var filtered []engineplugin.DiscoveredPlugin
+				var available []string
+				for _, dp := range discovered {
+					available = append(available, strings.ToLower(dp.ProviderName))
+					if want[strings.ToLower(dp.ProviderName)] || want[strings.ToLower(dp.Name)] {
+						filtered = append(filtered, dp)
+					}
+				}
+				if len(filtered) == 0 {
+					done <- fmt.Errorf("requested plugin(s) %v not found or disabled (active plugins: %s)", e.config.EnabledPlugins, strings.Join(available, ", "))
+					return
+				}
+				discovered = filtered
 			}
 
 			// Initialize plugin router for capability-based routing
@@ -320,12 +343,34 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 			if len(validRegions) == 0 {
 				validRegions = []string{""} // Let each plugin use its own default region.
 			}
+			succeededPlugins := 0
 			for _, activeProvider := range allPlugins {
+				pluginOK := false
 				for _, region := range validRegions {
 					if err := e.scanSingleRegion(ctx, activeProvider, region, ts, rings); err != nil {
-						scanErrors = append(scanErrors, fmt.Errorf("%s region %q: %w", activeProvider.Name(), region, err))
+						scanErrors = append(scanErrors, fmt.Errorf("%s: %w", activeProvider.Name(), err))
+						e.Graph.Mu.Lock()
+						e.Graph.Metadata.Partial = true
+						e.Graph.Metadata.FailedScopes = append(e.Graph.Metadata.FailedScopes, graph.ScopeError{
+							Scope: activeProvider.Name(),
+							Error: err.Error(),
+						})
+						e.Graph.Mu.Unlock()
+					} else {
+						pluginOK = true
 					}
 				}
+				if pluginOK {
+					succeededPlugins++
+				}
+			}
+			// If at least one plugin scanned cleanly, treat other unauthenticated/failed
+			// plugins as partial warnings instead of aborting the whole scan.
+			if succeededPlugins > 0 && len(scanErrors) > 0 {
+				for _, se := range scanErrors {
+					e.Logger.Warn("Skipped plugin during scan", "error", se)
+				}
+				scanErrors = nil
 			}
 		} // End if config.Time == ""
 

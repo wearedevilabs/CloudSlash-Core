@@ -54,6 +54,21 @@ func TestIsRetryableError(t *testing.T) {
 			expected: false,
 		},
 		{
+			name:     "unusable provider credentials",
+			err:      errors.New("rpc error: code = Unknown desc = credentials are not usable — reauthenticate and retry"),
+			expected: false,
+		},
+		{
+			name:     "missing provider token",
+			err:      errors.New("rpc error: code = Unknown desc = token is required"),
+			expected: false,
+		},
+		{
+			name:     "cached credentials refresh failure",
+			err:      errors.New("failed to refresh cached credentials"),
+			expected: false,
+		},
+		{
 			name:     "malformed request",
 			err:      errors.New("malformed request"),
 			expected: false,
