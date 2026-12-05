@@ -5,6 +5,7 @@ package tui
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
@@ -41,6 +42,13 @@ func (d Dashboard) renderMode6(h int) string {
 		}
 	}
 
+	reversibleCaps := 0
+	for _, c := range d.sauCapsules {
+		if !c.Reverted {
+			reversibleCaps++
+		}
+	}
+
 	// Row 0: Segmented Cockpit Switcher
 	seg := func(idx int, label string) string {
 		if d.ledgerSection == idx {
@@ -48,13 +56,14 @@ func (d Dashboard) renderMode6(h int) string {
 		}
 		return th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("  " + label)
 	}
-	segA := seg(0, fmt.Sprintf("[A] Local Staged (%d · -%s)", stagedCount, theme.FormatCompactCurrency(stagedSav)))
-	segB := seg(1, fmt.Sprintf("[B] Horizon Handoffs (%d)", pendingHorizon))
-	segC := seg(2, fmt.Sprintf("[C] Audit Ledger (%d · %s)", len(d.sauLog), g.Verified))
+	segA := seg(0, fmt.Sprintf("[A] Staged (%d · -%s)", stagedCount, theme.FormatCompactCurrency(stagedSav)))
+	segB := seg(1, fmt.Sprintf("[B] Horizon (%d)", pendingHorizon))
+	segC := seg(2, fmt.Sprintf("[C] Audit (%d)", len(d.sauLog)))
+	segD := seg(3, fmt.Sprintf("[D] Rollback (%d)", reversibleCaps))
 	pipe := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(" " + g.Pipe + " ")
 	switchHint := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("H Switch")
 
-	leftSegs := segA + pipe + segB + pipe + segC
+	leftSegs := segA + pipe + segB + pipe + segC + pipe + segD
 	segGap := max(1, d.w-lipglossWidth(leftSegs)-lipglossWidth(switchHint))
 	switcherRow := fitLine(leftSegs+th.Style(th.BgCanvas).Render(strings.Repeat(" ", segGap))+switchHint, d.w)
 	ruleRow := th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, d.w))
@@ -94,7 +103,16 @@ func (d Dashboard) renderLedgerAmbientPulse(stagedCount int, stagedSav float64, 
 		parts = append(parts, fmt.Sprintf("HORIZON HANDOFFS: %d pending (%d total)", pendingHorizon, len(d.horizonPlans)))
 	}
 	if d.ledgerSection != 2 {
-		parts = append(parts, fmt.Sprintf("AUDIT: #%d verified (~/.cloudslash/audit %s)", len(d.sauLog), g.Verified))
+		parts = append(parts, fmt.Sprintf("AUDIT: #%d verified (%s)", len(d.sauLog), g.Verified))
+	}
+	if d.ledgerSection != 3 {
+		rev := 0
+		for _, c := range d.sauCapsules {
+			if !c.Reverted {
+				rev++
+			}
+		}
+		parts = append(parts, fmt.Sprintf("CAPSULES: %d reversible ([h] Rollback)", rev))
 	}
 
 	left := th.Style(th.BgSurface).Foreground(th.TextSecondary).Render(" " + strings.Join(parts, "  "+g.Pipe+"  "))
@@ -228,6 +246,61 @@ func (d Dashboard) renderLedgerLeft(w, h int) string {
 			}
 		}
 
+	case 3: // Rollback Capsules
+		title := fmt.Sprintf("S.A.U. ROLLBACK CAPSULES  (%d total)", len(d.sauCapsules))
+		if focused {
+			title = g.Focus + " " + title + "  [FOCUSED]"
+		}
+		fg := th.TextSecondary
+		if focused {
+			fg = th.AccentPrimary
+		}
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(fg).Bold(true).Width(innerW).Render(title))
+		if len(d.sauCapsules) == 0 {
+			lines = append(lines,
+				"",
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  "+g.Offline+" No S.A.U. rollback capsules captured yet."),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("  Capsules are saved automatically on every remediation (~/.cloudslash/sau/capsules)."),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("  Press [u] Revert Single · [v] Revert Whole Plan (LIFO) · [l] Undo Last."),
+			)
+		} else {
+			lines = append(lines,
+				th.RenderRow([]theme.Cell{
+					{Text: "STATE", Width: 11, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "WAS", Width: 8, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "TARGET", Width: max(12, innerW-33), Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+					{Text: "ROLLBACK", Width: 10, Align: lipgloss.Right, Style: th.Style(th.BgCanvas).Foreground(th.TextMuted)},
+				}, th.BgCanvas, innerW, false),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+			)
+			listH := max(1, innerH-4)
+			cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
+			start, end := scrollWindow(cur, len(d.sauCapsules), listH)
+			for i := start; i < end; i++ {
+				c := d.sauCapsules[i]
+				sel := i == cur
+				rowBg := th.BgCanvas
+				if sel {
+					rowBg = th.BgSelection
+					if !focused {
+						rowBg = th.BgSelectionUnfocused
+					}
+				}
+				stLabel := "REVERSIBLE"
+				stFg := th.StatusFlag
+				if c.Reverted {
+					stLabel = "REVERTED"
+					stFg = th.StatusOptimal
+				}
+				lines = append(lines, th.RenderRow([]theme.Cell{
+					{Text: stLabel, Width: 11, Style: th.Style(rowBg).Foreground(stFg).Bold(true)},
+					{Text: strings.ToUpper(c.Action), Width: 8, Style: th.Style(rowBg).Foreground(th.TextSecondary)},
+					{Text: shortCRNTarget(c.CRN, max(12, innerW-33)), Width: max(12, innerW-33), Style: th.Style(rowBg).Foreground(th.TextPrimary).Bold(sel)},
+					{Text: strings.ToUpper(nonEmptyOr(c.RollbackAction, "rollback")), Width: 10, Align: lipgloss.Right, Style: th.Style(rowBg).Foreground(th.AccentPrimary).Bold(sel)},
+				}, rowBg, innerW, sel))
+			}
+		}
+
 	default: // Audit Ledger
 		title := fmt.Sprintf("APPEND-ONLY AUDIT LEDGER  (%d entries)", len(d.sauLog))
 		if focused {
@@ -326,6 +399,55 @@ func (d Dashboard) renderLedgerRight(w, h int) string {
 				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("  [R] Dry-Run Preflight   [X] Apply Plan"),
 			)
 		}
+	case 3:
+		lines = append(lines, th.Style(th.BgCanvas).Foreground(hdrFg).Bold(true).Width(innerW).Render("S.A.U. STATE CAPSULE & ROLLBACK"))
+		if len(d.sauCapsules) == 0 {
+			lines = append(lines,
+				"",
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("Every remediation captures an opaque provider State Capsule."),
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render("Revert a single resource [u], an entire plan in LIFO order [v], or last [l]."),
+			)
+		} else {
+			cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
+			c := d.sauCapsules[cur]
+			stateStr := "REVERSIBLE"
+			stateFg := th.StatusFlag
+			if c.Reverted {
+				stateStr = "REVERTED (" + nonEmptyOr(c.RevertStatus, "ok") + ")"
+				stateFg = th.StatusOptimal
+			}
+			planLabel := nonEmptyOr(c.PlanID, "standalone")
+			lines = append(lines,
+				th.Style(th.BgCanvas).Foreground(stateFg).Bold(true).Width(innerW).Render("STATUS    "+stateStr),
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render(fitLine("CAPSULE   "+c.ID, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fitLine("PLAN ID   "+planLabel, innerW)),
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fitLine("CRN       "+theme.Sanitize(c.CRN), innerW)),
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render(fmt.Sprintf("ACTION    %s  ->  rollback via %s", strings.ToUpper(c.Action), strings.ToUpper(nonEmptyOr(c.RollbackAction, "rollback")))),
+				th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)),
+			)
+			if len(c.Snapshot) > 0 {
+				lines = append(lines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("CAPTURED STATE SNAPSHOT"))
+				keys := make([]string, 0, len(c.Snapshot))
+				for k := range c.Snapshot {
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				for idx, k := range keys {
+					if idx >= 5 {
+						lines = append(lines, th.Style(th.BgCanvas).Foreground(th.TextMuted).Width(innerW).Render(fmt.Sprintf("  +%d more snapshot fields", len(keys)-idx)))
+						break
+					}
+					lines = append(lines, th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render(fitLine(fmt.Sprintf("  %-16s %s", k, theme.Sanitize(c.Snapshot[k])), innerW)))
+				}
+				lines = append(lines, th.Style(th.BgCanvas).Foreground(th.BorderSubtle).Render(strings.Repeat(g.Hairline, innerW)))
+			}
+			lines = append(lines,
+				th.Style(th.BgCanvas).Foreground(th.TextMuted).Bold(true).Width(innerW).Render("ROLLBACK CONTROLS"),
+				th.Style(th.BgCanvas).Foreground(th.TextPrimary).Width(innerW).Render("  [u] Revert Single   [v] Revert Whole Plan (LIFO)"),
+				th.Style(th.BgCanvas).Foreground(th.TextSecondary).Width(innerW).Render("  [r] Dry-Run Check   [l] Undo Last Intervention"),
+			)
+		}
+
 	default:
 		lines = append(lines, th.Style(th.BgCanvas).Foreground(hdrFg).Bold(true).Width(innerW).Render("AUDIT CHAIN VERIFICATION"))
 		if len(d.sauLog) == 0 {

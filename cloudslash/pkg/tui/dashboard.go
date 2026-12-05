@@ -19,6 +19,7 @@ import (
 	"github.com/DrSkyle/cloudslash/v2/pkg/auth"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/audit"
+	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/capsule"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
 	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
@@ -83,6 +84,16 @@ type scanCompletedMsg struct {
 
 type auditLoadedMsg struct {
 	entries []sauItem
+}
+
+type capsulesLoadedMsg struct {
+	capsules []capsule.Capsule
+}
+
+type revertProcessMsg struct {
+	scope  string
+	dryRun bool
+	err    error
 }
 
 type pluginsLoadedMsg struct {
@@ -508,7 +519,9 @@ type Dashboard struct {
 	unseenTabs        map[int]bool
 	wasteGroupMode    int    // 0=Flat, 1=Provider, 2=Action
 	wasteActionFilter string // "" | DELETE | SHRINK | RECLAIM | BLOCK
-	ledgerSection     int    // 0=[A] Local Staged | 1=[B] Horizon Handoffs | 2=[C] Audit Ledger
+	ledgerSection     int // 0=[A] Local Staged | 1=[B] Horizon Handoffs | 2=[C] Audit Ledger | 3=[D] Rollback Capsules
+	sauCapsules       []capsule.Capsule
+	capsuleCursor     int
 	sauConfirmInput   textinput.Model
 	egressCalcOpen    bool
 	egressSrcInput    textinput.Model
@@ -729,7 +742,7 @@ func nodeToMap(n *graph.Node) map[string]interface{} {
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 func (d Dashboard) Init() tea.Cmd {
-	cmds := []tea.Cmd{tea.RequestBackgroundColor, loadConfigCmd(), loadAuditCmd(), loadHorizonStatusCmd(), loadPluginsCmd()}
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, loadConfigCmd(), loadAuditCmd(), loadCapsulesCmd(), loadHorizonStatusCmd(), loadPluginsCmd()}
 	if d.scanning && d.scanFn != nil {
 		cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, d.demoMode))
 	}
@@ -815,6 +828,67 @@ func runScanCmd(fn ScanFunc, demo bool) tea.Cmd {
 		g, err := fn(ctx, demo)
 		return scanCompletedMsg{graph: g, demo: demo, err: err}
 	}
+}
+
+func loadCapsulesCmd() tea.Cmd {
+	return func() tea.Msg {
+		store, err := capsule.OpenDefault()
+		if err != nil {
+			return capsulesLoadedMsg{}
+		}
+		all, err := store.ListAll()
+		if err != nil {
+			return capsulesLoadedMsg{}
+		}
+		// Present newest first in the TUI.
+		rev := make([]capsule.Capsule, len(all))
+		for i := range all {
+			rev[len(all)-1-i] = all[i]
+		}
+		return capsulesLoadedMsg{capsules: rev}
+	}
+}
+
+func revertCRNCmd(crnStr string, dryRun bool) tea.Cmd {
+	executable, err := os.Executable()
+	if err != nil {
+		return func() tea.Msg { return revertProcessMsg{scope: crnStr, dryRun: dryRun, err: err} }
+	}
+	args := []string{"revert", crnStr}
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
+		return revertProcessMsg{scope: crnStr, dryRun: dryRun, err: err}
+	})
+}
+
+func revertPlanCmd(planID string, dryRun bool) tea.Cmd {
+	executable, err := os.Executable()
+	if err != nil {
+		return func() tea.Msg { return revertProcessMsg{scope: "plan " + planID, dryRun: dryRun, err: err} }
+	}
+	args := []string{"revert", "--plan", planID}
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
+		return revertProcessMsg{scope: "plan " + planID, dryRun: dryRun, err: err}
+	})
+}
+
+func revertLastCmd(dryRun bool) tea.Cmd {
+	executable, err := os.Executable()
+	if err != nil {
+		return func() tea.Msg { return revertProcessMsg{scope: "latest intervention", dryRun: dryRun, err: err} }
+	}
+	args := []string{"revert", "--last"}
+	if dryRun {
+		args = append(args, "--dry-run")
+	}
+	return tea.ExecProcess(exec.Command(executable, args...), func(err error) tea.Msg {
+		return revertProcessMsg{scope: "latest intervention", dryRun: dryRun, err: err}
+	})
 }
 
 func loadAuditCmd() tea.Cmd {
@@ -1178,7 +1252,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			cmds = append(cmds, d.setStatus(fmt.Sprintf("%s · %d resources", label, d.total)))
 		}
-		cmds = append(cmds, loadAuditCmd())
+		cmds = append(cmds, loadAuditCmd(), loadCapsulesCmd())
 		return d, tea.Batch(cmds...)
 
 	case pluginsLoadedMsg:
@@ -1192,6 +1266,30 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case auditLoadedMsg:
 		d.sauLog = msg.entries
 		return d, nil
+
+	case capsulesLoadedMsg:
+		if !d.demoMode {
+			d.sauCapsules = msg.capsules
+			if d.capsuleCursor >= len(d.sauCapsules) {
+				d.capsuleCursor = max(0, len(d.sauCapsules)-1)
+			}
+		}
+		return d, nil
+
+	case revertProcessMsg:
+		d.actionDraftBusy = false
+		if msg.err != nil {
+			d.actionDraftError = "S.A.U. rollback failed (" + msg.scope + "): " + msg.err.Error()
+			d.actionProcessResult = ""
+		} else if msg.dryRun {
+			d.actionDraftError = ""
+			d.actionProcessResult = "S.A.U. rollback preflight passed for " + msg.scope + ". No cloud changes made."
+		} else {
+			d.actionDraftError = ""
+			d.actionProcessResult = "S.A.U. rollback completed for " + msg.scope + ". Capsule & audit ledger updated."
+		}
+		d.subView = "actionReview"
+		return d, tea.Batch(loadAuditCmd(), loadCapsulesCmd())
 
 	case statusClearMsg:
 		if msg.seq == d.statusSeq {
@@ -1261,7 +1359,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		// Support / Provenance modal toggle
-		if k == "u" && !d.searchActive && !d.pluginInstallActive && d.mode != ModePlugins {
+		if k == "u" && !d.searchActive && !d.pluginInstallActive && d.mode != ModePlugins && d.mode != ModeLedger {
 			d.supportOpen = !d.supportOpen
 			d.helpOpen = false
 			return d, nil
@@ -1410,7 +1508,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			d.actionProcessResult = "Remediation completed. Audit ledger updated."
 		}
 		d.subView = "actionReview"
-		cmds = append(cmds, loadAuditCmd())
+		cmds = append(cmds, loadAuditCmd(), loadCapsulesCmd())
 
 	case actionDraftMsg:
 		d.actionDraftBusy = false
@@ -2411,10 +2509,10 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 		}
 		switch k {
 		case "h":
-			d.ledgerSection = (d.ledgerSection + 1) % 3
+			d.ledgerSection = (d.ledgerSection + 1) % 4
 			d.horizonFocus = d.ledgerSection == 1
 			d.inspectorFocus = false
-			secNames := []string{"Local Staged [A]", "Horizon Handoffs [B]", "Audit Ledger [C]"}
+			secNames := []string{"Local Staged [A]", "Horizon Handoffs [B]", "Audit Ledger [C]", "Rollback Capsules [D]"}
 			*cmds = append(*cmds, d.setStatus("Section: "+secNames[d.ledgerSection]))
 		case "j", "down":
 			switch d.ledgerSection {
@@ -2425,6 +2523,10 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 			case 2:
 				if d.cursor < len(d.sauLog)-1 {
 					d.cursor++
+				}
+			case 3:
+				if d.capsuleCursor < len(d.sauCapsules)-1 {
+					d.capsuleCursor++
 				}
 			default:
 				if planCount > 0 && d.planCursor < planCount-1 {
@@ -2441,6 +2543,10 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				if d.cursor > 0 {
 					d.cursor--
 				}
+			case 3:
+				if d.capsuleCursor > 0 {
+					d.capsuleCursor--
+				}
 			default:
 				if d.planCursor > 0 {
 					d.planCursor--
@@ -2452,6 +2558,8 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				d.horizonCursor = 0
 			case 2:
 				d.cursor = 0
+			case 3:
+				d.capsuleCursor = 0
 			default:
 				d.planCursor = 0
 			}
@@ -2465,10 +2573,111 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				if len(d.sauLog) > 0 {
 					d.cursor = len(d.sauLog) - 1
 				}
+			case 3:
+				if len(d.sauCapsules) > 0 {
+					d.capsuleCursor = len(d.sauCapsules) - 1
+				}
 			default:
 				if planCount > 0 {
 					d.planCursor = planCount - 1
 				}
+			}
+		case "u":
+			if len(d.sauCapsules) == 0 {
+				*cmds = append(*cmds, d.setStatus("No S.A.U. rollback capsules available yet"))
+				break
+			}
+			cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
+			c := &d.sauCapsules[cur]
+			if c.Reverted {
+				*cmds = append(*cmds, d.setStatus("Capsule "+c.ID+" is already reverted"))
+				break
+			}
+			if d.demoMode {
+				now := time.Now().UTC()
+				c.Reverted = true
+				c.RevertedAt = &now
+				c.RevertStatus = "demo-reverted"
+				d.sauLog = append([]sauItem{{
+					TS:     now.Format("2006-01-02 15:04:05"),
+					Action: "RESTORE",
+					Node:   c.CRN,
+					Rule:   "demo-revert",
+				}}, d.sauLog...)
+				*cmds = append(*cmds, d.setStatus("[DEMO] Reverted single resource "+c.CRN+" via "+c.RollbackAction))
+			} else {
+				d.actionDraftBusy = true
+				*cmds = append(*cmds, revertCRNCmd(c.CRN, false), d.setStatus("Reverting single resource "+c.CRN+"..."))
+			}
+		case "v":
+			if len(d.sauCapsules) == 0 {
+				*cmds = append(*cmds, d.setStatus("No S.A.U. rollback capsules available yet"))
+				break
+			}
+			cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
+			planID := d.sauCapsules[cur].PlanID
+			if planID == "" {
+				*cmds = append(*cmds, d.setStatus("Selected capsule is standalone — press [u] to revert single resource"))
+				break
+			}
+			if d.demoMode {
+				now := time.Now().UTC()
+				revertedCount := 0
+				// sauCapsules is already ordered newest-first (LIFO).
+				for i := range d.sauCapsules {
+					if d.sauCapsules[i].PlanID == planID && !d.sauCapsules[i].Reverted {
+						d.sauCapsules[i].Reverted = true
+						d.sauCapsules[i].RevertedAt = &now
+						d.sauCapsules[i].RevertStatus = "demo-reverted"
+						d.sauLog = append([]sauItem{{
+							TS:     now.Format("2006-01-02 15:04:05"),
+							Action: "RESTORE",
+							Node:   d.sauCapsules[i].CRN,
+							Rule:   "demo-plan-lifo",
+						}}, d.sauLog...)
+						revertedCount++
+					}
+				}
+				*cmds = append(*cmds, d.setStatus(fmt.Sprintf("[DEMO] Reverted entire plan %s (%d resource(s) in reverse LIFO order)", planID, revertedCount)))
+			} else {
+				d.actionDraftBusy = true
+				*cmds = append(*cmds, revertPlanCmd(planID, false), d.setStatus("Reverting entire plan "+planID+" in LIFO order..."))
+			}
+		case "l":
+			if d.demoMode {
+				if len(d.sauCapsules) == 0 {
+					*cmds = append(*cmds, d.setStatus("[DEMO] No un-reverted capsules to undo"))
+					break
+				}
+				now := time.Now().UTC()
+				var targetPlan string
+				revertedCount := 0
+				for i := range d.sauCapsules {
+					if !d.sauCapsules[i].Reverted {
+						targetPlan = d.sauCapsules[i].PlanID
+						if targetPlan == "" {
+							d.sauCapsules[i].Reverted = true
+							d.sauCapsules[i].RevertedAt = &now
+							d.sauCapsules[i].RevertStatus = "demo-reverted"
+							revertedCount = 1
+						}
+						break
+					}
+				}
+				if targetPlan != "" {
+					for i := range d.sauCapsules {
+						if d.sauCapsules[i].PlanID == targetPlan && !d.sauCapsules[i].Reverted {
+							d.sauCapsules[i].Reverted = true
+							d.sauCapsules[i].RevertedAt = &now
+							d.sauCapsules[i].RevertStatus = "demo-reverted"
+							revertedCount++
+						}
+					}
+				}
+				*cmds = append(*cmds, d.setStatus(fmt.Sprintf("[DEMO] Undid latest intervention (%d resource(s))", revertedCount)))
+			} else {
+				d.actionDraftBusy = true
+				*cmds = append(*cmds, revertLastCmd(false), d.setStatus("Undoing latest S.A.U. intervention..."))
 			}
 		case "p":
 			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, d.wasteNodes()))
@@ -2512,7 +2721,20 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 		case "f":
 			*cmds = append(*cmds, loadHorizonPlansCmd(), d.setStatus("Refreshing Horizon signed plans..."))
 		case "r":
-			if d.ledgerSection == 0 && planCount > 0 {
+			if d.ledgerSection == 3 && len(d.sauCapsules) > 0 {
+				cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
+				c := d.sauCapsules[cur]
+				if d.demoMode {
+					d.actionDraftError = ""
+					d.actionDraftBusy = false
+					d.actionDraftPath = "(demo rollback simulation)"
+					d.actionProcessResult = fmt.Sprintf("[DEMO] Rollback preflight ready: %s -> %s (capsule %s).", c.CRN, c.RollbackAction, c.ID)
+					d.subView = "actionReview"
+				} else {
+					d.actionDraftBusy = true
+					*cmds = append(*cmds, revertCRNCmd(c.CRN, true), d.setStatus("Dry-run verifying rollback for "+c.CRN+"..."))
+				}
+			} else if d.ledgerSection == 0 && planCount > 0 {
 				if d.demoMode {
 					d.actionDraftError = ""
 					d.actionDraftBusy = false
@@ -2728,6 +2950,10 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 				if d.pendingAction != nil && d.pendingAction.ID == "auto" && d.localPlan != nil && len(d.localPlan.Actions) > 0 {
 					count = len(d.localPlan.Actions)
 					saved = d.localPlanSavings()
+					demoPlanID := d.localPlan.PlanID
+					if demoPlanID == "" {
+						demoPlanID = "demo-plan-" + time.Now().UTC().Format("150405")
+					}
 					for i, a := range d.localPlan.Actions {
 						if i >= 25 {
 							break
@@ -2738,6 +2964,19 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 							Node:   a.CRN,
 							Rule:   "demo-ok",
 						}}, d.sauLog...)
+						d.sauCapsules = append([]capsule.Capsule{{
+							ID:             fmt.Sprintf("cap_demo_%d_%d", time.Now().UnixNano(), i+1),
+							PlanID:         demoPlanID,
+							Seq:            i + 1,
+							CRN:            a.CRN,
+							Provider:       "demo",
+							Action:         a.Action,
+							RollbackAction: capsule.DefaultRollbackVerb(a.Action, nil),
+							Snapshot:       map[string]string{"demo_snapshot": "pre_change_state", "plan_id": demoPlanID},
+							Status:         "applied",
+							ExecutedBy:     "demo",
+							ExecutedAt:     time.Now().UTC(),
+						}}, d.sauCapsules...)
 					}
 					d.localPlan.Actions = nil
 					d.planCursor = 0
@@ -2749,11 +2988,23 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 						Node:   d.selected.ID,
 						Rule:   "demo-ok",
 					}}, d.sauLog...)
+					d.sauCapsules = append([]capsule.Capsule{{
+						ID:             fmt.Sprintf("cap_demo_%d", time.Now().UnixNano()),
+						Seq:            1,
+						CRN:            d.selected.ID,
+						Provider:       d.selected.Prov,
+						Action:         d.pendingAction.ID,
+						RollbackAction: capsule.DefaultRollbackVerb(d.pendingAction.ID, nil),
+						Snapshot:       map[string]string{"demo_snapshot": "pre_change_state"},
+						Status:         "applied",
+						ExecutedBy:     "demo",
+						ExecutedAt:     time.Now().UTC(),
+					}}, d.sauCapsules...)
 				}
 				d.actionDraftBusy = false
 				d.actionDraftError = ""
 				d.actionDraftPath = "(demo simulation — no live cloud mutations)"
-				d.actionProcessResult = fmt.Sprintf("[DEMO] Simulated %d safe action(s) (-%s/mo) and logged to Audit Ledger [C].", count, theme.FormatCurrency(saved))
+				d.actionProcessResult = fmt.Sprintf("[DEMO] Simulated %d safe action(s) (-%s/mo). Capsules saved in Mode 6 [D] Rollback Capsules.", count, theme.FormatCurrency(saved))
 				d.subView = "actionReview"
 				break
 			}

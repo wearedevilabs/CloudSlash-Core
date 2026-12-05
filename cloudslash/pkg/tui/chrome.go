@@ -228,11 +228,13 @@ func (d Dashboard) activeFocusLabel() string {
 	case ModeLedger:
 		switch d.ledgerSection {
 		case 0:
-			return "Section: Local Staged (A/3)"
+			return "Section: Local Staged (A/4)"
 		case 1:
-			return "Section: Horizon Handoffs (B/3)"
+			return "Section: Horizon Handoffs (B/4)"
+		case 2:
+			return "Section: Audit Ledger (C/4)"
 		default:
-			return "Section: Audit Ledger (C/3)"
+			return "Section: Rollback Capsules (D/4)"
 		}
 	case ModePlugins:
 		return "Focus: Plugin Registry"
@@ -257,7 +259,10 @@ func (d Dashboard) modeKeycaps() [][2]string {
 	case ModeTopology:
 		return [][2]string{{"j/k", "Move"}, {"Enter", "Drill-Down"}, {"e", "Egress Calc"}, {":", "Palette"}, {"?", "Help"}}
 	case ModeLedger:
-		return [][2]string{{"h", "Switch Section"}, {"b", "Auto-Decide"}, {"p", "Build Local"}, {"f", "Fetch"}, {"r", "Dry-Run"}, {"x", "Apply"}, {"?", "Help"}}
+		if d.ledgerSection == 3 {
+			return [][2]string{{"h", "Switch Section"}, {"u", "Revert Single"}, {"v", "Revert Plan"}, {"r", "Dry-Run"}, {"l", "Undo Last"}, {"?", "Help"}}
+		}
+		return [][2]string{{"h", "Switch Section"}, {"b", "Auto-Decide"}, {"p", "Build Local"}, {"r", "Dry-Run"}, {"x", "Apply"}, {"u", "Revert"}, {"?", "Help"}}
 	case ModePlugins:
 		return [][2]string{{"j/k", "Move"}, {"i", "Install"}, {"o", "Outdated"}, {"u", "Update"}, {"l", "Logs"}, {"x", "Remove"}, {"r", "Reload"}, {"?", "Help"}}
 	default:
