@@ -13,9 +13,36 @@
 
 [Website](https://cloudslash.dev) · [Docs](https://docs.cloudslash.dev) · [Plugin Registry](https://registry.cloudslash.dev) · [Web App](https://app.cloudslash.dev)
 
+<br />
+
+<img src="assets/tui-overview.png" alt="CloudSlash Horizon 7-Tab Charm v2 TUI Overview" width="900" />
+
 </div>
 
 ---
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/tui-resources.png" alt="Resources & Blast Radius Inspector" /><br />
+      <sub><b>Tab 2 · Resources &amp; Blast Radius Inspector</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/tui-waste.png" alt="Waste Triage Multi-Select" /><br />
+      <sub><b>Tab 3 · Waste Triage (Space Multi-Select)</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/tui-carbon.png" alt="ISO/IEC 21031 Carbon SCI" /><br />
+      <sub><b>Tab 4 · Carbon (ISO/IEC 21031:2024 SCI)</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/tui-plugins.png" alt="Plugins & Strict Per-Plugin Env Sandbox" /><br />
+      <sub><b>Tab 7 · Plugins, OS Keychain &amp; Env Sandbox</b></sub>
+    </td>
+  </tr>
+</table>
 
 CloudSlash Horizon turns **any** system you connect — clouds, clusters, repositories, databases, or internal platforms — into a local **BadgerDB dependency graph**. On top of that unified graph it runs:
 
