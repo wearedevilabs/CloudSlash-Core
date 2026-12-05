@@ -340,16 +340,48 @@ func Install(ctx context.Context, ref string) (*InstallResult, error) {
 	return &InstallResult{Manifest: m, InstallDir: filepath.Join(resolver.PluginsDir(), m.Name), Kind: "plugin"}, nil
 }
 
+// findInstalledPluginDir searches plugin roots for non-destructive state changes
+// (enable/disable/toggle) so they work even if a stray ./.cloudslash directory
+// exists in CWD. When CLOUDSLASH_HOME is set, only that home is searched.
+func findInstalledPluginDir(name string) (string, error) {
+	var roots []string
+	if csHome := os.Getenv("CLOUDSLASH_HOME"); csHome != "" {
+		roots = append(roots, filepath.Join(csHome, "plugins"))
+	} else {
+		if resolver, err := registry.NewResolver(); err == nil {
+			roots = append(roots, resolver.PluginsDir())
+		}
+		if home, err := os.UserHomeDir(); err == nil {
+			roots = append(roots, filepath.Join(home, ".cloudslash", "plugins"))
+		}
+		roots = append(roots, filepath.Join(".cloudslash", "plugins"))
+	}
+
+	seen := make(map[string]bool)
+	for _, root := range roots {
+		abs, err := filepath.Abs(root)
+		if err != nil {
+			abs = root
+		}
+		if seen[abs] {
+			continue
+		}
+		seen[abs] = true
+		candidate := filepath.Join(abs, name)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("plugin %q is not installed", name)
+}
+
 // TogglePlugin enables or disables an installed plugin by removing or creating
-// a .disabled marker file in its plugin directory. Returns the new active state.
+// a .disabled marker file in its plugin directory. Returns true if the plugin
+// is now enabled, false if disabled.
 func TogglePlugin(name string) (bool, error) {
-	resolver, err := registry.NewResolver()
+	pluginDir, err := findInstalledPluginDir(name)
 	if err != nil {
 		return false, err
-	}
-	pluginDir := filepath.Join(resolver.PluginsDir(), name)
-	if info, err := os.Stat(pluginDir); err != nil || !info.IsDir() {
-		return false, fmt.Errorf("plugin %q is not installed in %s", name, resolver.PluginsDir())
 	}
 	marker := filepath.Join(pluginDir, ".disabled")
 	if _, err := os.Stat(marker); err == nil {
@@ -367,13 +399,9 @@ func TogglePlugin(name string) (bool, error) {
 // SetPluginEnabled explicitly enables or disables an installed plugin using the
 // same .disabled marker honored by DiscoverAll() and TUI Mode 7.
 func SetPluginEnabled(name string, enabled bool) error {
-	resolver, err := registry.NewResolver()
+	pluginDir, err := findInstalledPluginDir(name)
 	if err != nil {
 		return err
-	}
-	pluginDir := filepath.Join(resolver.PluginsDir(), name)
-	if info, err := os.Stat(pluginDir); err != nil || !info.IsDir() {
-		return fmt.Errorf("plugin %q is not installed in %s", name, resolver.PluginsDir())
 	}
 	marker := filepath.Join(pluginDir, ".disabled")
 	if enabled {

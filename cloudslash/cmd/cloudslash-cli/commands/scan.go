@@ -64,16 +64,15 @@ Exit codes:
   1  Findings exceed the --fail-on threshold (use for CI gating)
 
 Examples:
-  cloudslash scan                                    # Full scan, table output
-  cloudslash scan --format=json                      # Machine-readable output
-  cloudslash scan --format=sarif                     # GitHub Advanced Security
-  cloudslash scan --format=github-pr                 # Markdown for PR comments
-  cloudslash scan --format=github-actions            # GitHub Actions annotations
-  cloudslash scan --json                             # Stream findings as newline-delimited JSON
-  cloudslash scan --fail-on=critical                 # Exit 1 on critical findings
-  cloudslash scan --fail-on=warning --rules p.yaml   # Strict policy gate
-  cloudslash scan --plan=tfplan.json                  # Scan TF plan diff (true shift-left)
-  cloudslash scan --plan=tfplan.json --fail-on=warning # Strict plan gate`,
+  cs scan                                    # Scan all active plugins, table output
+  cs scan -p aws                             # Run only a specific plugin
+  cs scan -p aws,gcp                         # Run a subset of plugins
+  cs scan --format=json                      # Machine-readable output
+  cs scan --format=sarif                     # GitHub Advanced Security
+  cs scan --format=github-pr                 # Markdown for PR comments
+  cs scan --fail-on=critical                 # Exit 1 on critical findings
+  cs scan --fail-on=warning --rules p.yaml   # Strict CEL policy gate
+  cs scan --plan=tfplan.json                 # Shift-left Terraform plan diff scan`,
 	Run: runScan,
 }
 
