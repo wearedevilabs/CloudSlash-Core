@@ -94,6 +94,8 @@ Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
 ## 10-Second Quickstart
 
+Watch the [CloudSlash AWS demo on YouTube](https://youtu.be/J-7FGFS6YVE?si=kZ1HeLVA94TiOexC) to see how to find unused resources, check what depends on them, and roll back changes.
+
 Explore the 7-tab terminal cockpit immediately offline with the 10,730-node synthetic graph:
 
 ```bash
