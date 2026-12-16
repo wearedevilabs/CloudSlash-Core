@@ -1,89 +1,4 @@
-<div align="center">
-
-<img src="assets/cloudslash-mark-on-dark.png" alt="CloudSlash Horizon" width="76" height="76" />
-
-# CloudSlash Horizon
-
-**Open-source, local-first infrastructure graph, CEL policy engine, 7-tab Go TUI & local MCP server for AI agents — powered by SDK-free gRPC plugins.**
-
-[![Release](https://img.shields.io/github/v/release/wearedevilabs/CloudSlash-Core?style=flat-square&color=6E9BFF)](https://github.com/wearedevilabs/CloudSlash-Core/releases/latest)
-[![Stars](https://img.shields.io/github/stars/wearedevilabs/CloudSlash-Core?style=flat-square&color=E5B567)](https://github.com/wearedevilabs/CloudSlash-Core/stargazers)
-[![Core License: AGPLv3](https://img.shields.io/badge/core-AGPLv3-blue?style=flat-square)](cloudslash/LICENSE)
-[![SDK License: Apache 2.0](https://img.shields.io/badge/sdk%20%26%20plugins-Apache%202.0-green?style=flat-square)](cloudslash/sdk/LICENSE)
-
-[Website](https://cloudslash.dev) · [Docs](https://docs.cloudslash.dev) · [Plugin Registry](https://registry.cloudslash.dev) · [Web App](https://app.cloudslash.dev)
-
-<br />
-
-<img src="assets/tui-overview.png" alt="CloudSlash Horizon 7-Tab Charm v2 TUI Overview" width="900" />
-
-</div>
-
----
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="assets/tui-resources.png" alt="Resources & Blast Radius Inspector" /><br />
-      <sub><b>Tab 2 · Resources &amp; Blast Radius Inspector</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="assets/tui-waste.png" alt="Waste Triage Multi-Select" /><br />
-      <sub><b>Tab 3 · Waste Triage (Space Multi-Select)</b></sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="assets/tui-carbon.png" alt="ISO/IEC 21031 Carbon SCI" /><br />
-      <sub><b>Tab 4 · Carbon (ISO/IEC 21031:2024 SCI)</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="assets/tui-plugins.png" alt="Plugins & Strict Per-Plugin Env Sandbox" /><br />
-      <sub><b>Tab 7 · Plugins, OS Keychain &amp; Env Sandbox</b></sub>
-    </td>
-  </tr>
-</table>
-
-CloudSlash Horizon turns **any** system you connect — clouds, clusters, repositories, databases, or internal platforms — into a local **BadgerDB dependency graph**. On top of that unified graph it runs:
-
-- **Built-in Local MCP Server (`cs mcp`)** — give Claude Code, Cursor, Windsurf, Antigravity, or Codex a read-only, blast-radius-aware view of your entire infrastructure graph and live CEL evaluator, with **zero provider credentials ever sent to an LLM**.
-- **Real `cel-go` Policy Engine (`cs policy`)** — write, compile, validate, and evaluate Common Expression Language guardrails automatically on every scan (`~/.cloudslash/policies/*.yaml`).
-- **7-Mode Terminal Cockpit (`cs tui`)** — Charm v2 (Bubble Tea v2 + Lip Gloss v2) interactive dashboard for topology, blast radius, cost/waste triage, ISO/IEC 21031 carbon, plans, and live plugin management.
-- **Safe Autonomous Unwind (S.A.U.) & Rollback (`cs revert`)** — deterministic dry-run preflight, hard PII/policy blocks, Ed25519 plan verification, opaque **S.A.U. State Capsules** (`~/.cloudslash/sau/capsules/`), automatic mid-plan Saga rollback (`--rollback-on-failure`), and single-resource or whole-plan LIFO undo in both CLI (`cs revert`) and TUI Tab 6 (`[D] Rollback Capsules`).
-- **100% SDK-Free Core** — Core never imports AWS, GCP, Azure, or K8s SDKs. Every platform runs as an isolated gRPC child process built on the **Apache-2.0** [Plugin SDK](cloudslash/sdk) (zero AGPL obligations on your plugins).
-
-```text
-  AWS / GCP / GitHub / K8s / Postgres / Custom Internal APIs
-                         │  (isolated gRPC plugins — Apache-2.0 SDK)
-                         ▼
-       ┌───────────────────────────────────────────────┐
-       │         CloudSlash Core (SDK-Free Go)         │
-       │  BadgerDB Graph · Dinic Min-Cut · cel-go      │
-       │  ISO/IEC 21031 SCI · S.A.U. Plan Compiler     │
-       └──────┬──────────────────┬────────────────┬────┘
-              │                  │                │
-              ▼                  ▼                ▼
-       7-Tab TUI (`cs tui`)  AI MCP (`cs mcp`)  CI Gates (`cs scan --format=sarif`)
-                             Claude · Cursor    GitHub Actions · Drift · Diff
-```
-
-## Install
-
-### Homebrew (macOS & Linux — Recommended)
-
-```bash
-brew install drskyle/tap/cloudslash
-```
-
-### Universal Installer (macOS & Linux, SHA-256 verified)
-
-```bash
-curl -fsSL https://cloudslash.dev/install.sh | bash
-```
-
-### Build from source (Go 1.25+)
-
-```bash
+bash
 git clone https://github.com/wearedevilabs/CloudSlash-Core.git
 cd CloudSlash-Core/cloudslash
 make build-core
@@ -93,6 +8,8 @@ make build-core
 Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
 ## 10-Second Quickstart
+
+[Watch the CloudSlash AWS demo on YouTube](https://youtu.be/J-7FGFS6YVE?si=kZ1HeLVA94TiOexC) to see how to find unused resources, check what depends on them, and roll back changes.
 
 Explore the 7-tab terminal cockpit immediately offline with the 10,730-node synthetic graph:
 
