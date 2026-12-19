@@ -234,10 +234,17 @@ func TestRenderForm(t *testing.T) {
 	assert.NoError(t, err)
 	assert.NotEmpty(t, output)
 	assert.Contains(t, output, "MyResource") // value from field 0
-	assert.Contains(t, output, "[2]")        // field number
-	assert.Contains(t, output, "[3]")        // field number
-	assert.Contains(t, output, "<readonly>") // readonly marker
-	assert.Contains(t, output, "<code>")     // code marker
+	assert.Contains(t, output, "Name")
+	assert.Contains(t, output, "Enabled")
+	assert.Contains(t, output, "true") // read-only values are shown, not hidden
+	assert.Contains(t, output, "Config")
+	assert.Contains(t, output, `{ "key": "value" }`) // code is shown on one line
+
+	long := FormView{Fields: []FormField{{Label: "Properties", Value: strings.Repeat("x", 500), Type: "code", ReadOnly: true}, {Label: "After", Value: "visible", Type: "text"}}}
+	out, err := RenderForm(long, 40)
+	assert.NoError(t, err)
+	assert.Equal(t, 2, strings.Count(out, "\n"), "a long value must stay on one line")
+	assert.Contains(t, out, "visible")
 }
 
 func TestRenderText(t *testing.T) {

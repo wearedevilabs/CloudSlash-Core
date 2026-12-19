@@ -105,6 +105,10 @@ func runTUI(cmd *cobra.Command) {
 	}
 
 	m := tui.NewDashboardWithScanner(scanFn)
+	// Plugin detail panes start the owning plugin on demand; stop them on exit.
+	host := tui.NewPluginHost(tuiAllowUnsigned)
+	defer host.Close()
+	m.SetPluginHost(host)
 	if tuiASCII {
 		m.SetASCII(true)
 	}

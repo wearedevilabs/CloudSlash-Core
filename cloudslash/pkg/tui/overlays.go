@@ -54,12 +54,22 @@ func (d Dashboard) renderSAUModal() string {
 			th.Style(th.BgElevated).Foreground(th.TextSecondary).Width(innerW).Render("Target: " + target),
 			th.Style(th.BgElevated).Foreground(th.TextSecondary).Width(innerW).Render("Plugin: " + owner + " runs this action"),
 			rule,
-			th.Style(th.BgElevated).Foreground(th.TextPrimary).Width(innerW).Render("  [1] STOP    Stop / scale down resource"),
-			th.Style(th.BgElevated).Foreground(th.TextPrimary).Width(innerW).Render("  [2] START   Start / restore resource"),
-			th.Style(th.BgElevated).Foreground(th.StatusBlock).Width(innerW).Render("  [3] DELETE  Decommission resource (requires confirmation)"),
-			rule,
-			th.Style(th.BgElevated).Foreground(th.TextMuted).Width(innerW).Render("  [1-3] Select action  ·  [Esc] Cancel"),
 		}
+		for i, act := range d.chooseActions() {
+			fg := th.TextPrimary
+			if act.Dangerous {
+				fg = th.StatusBlock
+			}
+			text := fmt.Sprintf("  [%d] %-8s %s", i+1, strings.ToUpper(act.ID), theme.Sanitize(act.Label))
+			if act.Description != "" {
+				text += " · " + theme.Sanitize(act.Description)
+			}
+			lines = append(lines, th.Style(th.BgElevated).Foreground(fg).Width(innerW).Render(fitLine(text, innerW)))
+		}
+		lines = append(lines,
+			rule,
+			th.Style(th.BgElevated).Foreground(th.TextMuted).Width(innerW).Render("  [1-9] Select action  ·  [Esc] Cancel"),
+		)
 		return th.ModalStyle(false).Padding(0, 1).Width(boxW).Render(strings.Join(lines, "\n"))
 	}
 

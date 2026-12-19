@@ -162,36 +162,42 @@ func RenderForm(f FormView, width int) (string, error) {
 		return "", &RenderError{Position: "RenderForm", Message: "empty fields"}
 	}
 
+	labelW := 0
+	for _, field := range f.Fields {
+		labelW = max(labelW, lipgloss.Width(field.Label))
+	}
+	labelW = min(labelW, 22)
+
 	var sb strings.Builder
+	for _, field := range f.Fields {
+		label := field.Label
+		if lipgloss.Width(label) > labelW {
+			label = label[:max(0, labelW-1)] + "…"
+		}
+		label += strings.Repeat(" ", max(0, labelW-lipgloss.Width(label)))
 
-	for i, field := range f.Fields {
-		fieldNum := sViolet.Render(fmt.Sprintf("[%d]", i+1))
-		fieldNum += " "
-
-		if field.ReadOnly {
-			value := sDim.Render("<readonly> ")
-			fieldNum += value
-		} else {
-			switch field.Type {
-			case "text":
-				fieldNum += sGray.Render(field.Value)
-			case "number":
-				fieldNum += sOrange.Render(field.Value)
-			case "boolean":
-				if field.Value == "true" {
-					fieldNum += sEmerald.Render("T")
-				} else {
-					fieldNum += sRose.Render("F")
-				}
-			case "code":
-				fieldNum += sDim.Render("<code>")
-			default:
-				fieldNum += sGray.Render(field.Value)
-			}
+		// Values are one line each: collapse whitespace and trim to the pane so a
+		// large JSON blob can never push the other fields out of view.
+		value := strings.Join(strings.Fields(field.Value), " ")
+		room := max(8, width-labelW-3)
+		if lipgloss.Width(value) > room {
+			value = string([]rune(value)[:max(1, room-1)]) + "…"
 		}
 
-		line := sGray.Render(lipgloss.NewStyle().MaxWidth(width).Render(fieldNum))
-		sb.WriteString(line + "\n")
+		var styled string
+		switch {
+		case field.Type == "code" || field.ReadOnly:
+			styled = sGray.Render(value)
+		case field.Type == "number":
+			styled = sOrange.Render(value)
+		case field.Type == "boolean" && value == "true":
+			styled = sEmerald.Render(value)
+		case field.Type == "boolean":
+			styled = sRose.Render(value)
+		default:
+			styled = sGray.Render(value)
+		}
+		sb.WriteString(sViolet.Render(label) + "  " + styled + "\n")
 	}
 
 	return sb.String(), nil

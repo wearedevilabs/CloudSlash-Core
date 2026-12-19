@@ -439,9 +439,9 @@ func TestRenderViewModel(t *testing.T) {
 	}
 	content, err = renderViewModel(fv, 80)
 	assert.NoError(t, err)
-	// FormView shows value and field number, not label
+	// FormView shows each field's label next to its value
 	assert.Contains(t, content, "value1")
-	assert.Contains(t, content, "[1]")
+	assert.Contains(t, content, "Field1")
 
 	// Test TextView
 	txv := &TextView{Content: "Hello World"}

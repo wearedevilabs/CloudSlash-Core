@@ -1094,6 +1094,14 @@ func pluginOutdatedCmd() tea.Cmd {
 	}
 }
 
+// SetPluginHost lets the TUI start the plugin that owns a resource to render
+// that plugin's own detail pane and actions. The caller closes the host.
+func (d *Dashboard) SetPluginHost(h *PluginHost) {
+	if h != nil {
+		d.paneRouter.SetResolver(h.Resolve)
+	}
+}
+
 // loadDetailCmd asynchronously loads plugin detail content for a resource.
 // It queries the PaneRouter for a renderer and calls RenderDetail.
 func loadDetailCmd(router *PaneRouter, node *NodeRow, width int) tea.Cmd {
@@ -1111,15 +1119,24 @@ func loadDetailCmd(router *PaneRouter, node *NodeRow, width int) tea.Cmd {
 			return detailLoadedMsg{resourceID: resourceID, err: fmt.Errorf("no resource type")}
 		}
 
-		renderer, ok := router.GetRenderer(resourceType)
-		if !ok {
-			return detailLoadedMsg{resourceID: resourceID, err: fmt.Errorf("no renderer for %s", resourceType)}
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 
-		vm, actions, err := renderer.RenderDetail(ctx, node.ID, resourceType)
+		renderer, ok := router.RendererForNode(ctx, node)
+		if !ok {
+			return detailLoadedMsg{resourceID: resourceID, err: fmt.Errorf("no plugin renders %s", resourceType)}
+		}
+
+		var (
+			vm      ViewModel
+			actions []Action
+			err     error
+		)
+		if pr, ok := renderer.(PropertyDetailRenderer); ok {
+			vm, actions, err = pr.RenderDetailWithProperties(ctx, node.ID, resourceType, stringProps(node.Props))
+		} else {
+			vm, actions, err = renderer.RenderDetail(ctx, node.ID, resourceType)
+		}
 		if err != nil {
 			return detailLoadedMsg{resourceID: resourceID, err: err}
 		}
@@ -2909,6 +2926,18 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 	return d, tea.Batch(*cmds...)
 }
 
+// chooseActions returns the actions offered for the selected resource: the
+// owning plugin's own list when it declared one, otherwise the generic verbs.
+func (d Dashboard) chooseActions() []Action {
+	if len(d.detailActions) > 0 {
+		if len(d.detailActions) > 9 {
+			return d.detailActions[:9]
+		}
+		return d.detailActions
+	}
+	return []Action{{ID: "stop", Label: "Stop / scale down", Dangerous: true}, {ID: "start", Label: "Start / restore", Dangerous: true}, {ID: "delete", Label: "Delete", Dangerous: true}}
+}
+
 // updateSubView routes key presses inside sub-views.
 func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, tea.Cmd) {
 	switch d.subView {
@@ -2916,12 +2945,15 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 		switch msg.String() {
 		case "esc":
 			d.subView = ""
-		case "1", "2", "3":
-			actions := []Action{{ID: "stop", Label: "Stop", Dangerous: true}, {ID: "start", Label: "Start", Dangerous: true}, {ID: "delete", Label: "Delete", Dangerous: true}}
-			action := actions[int(msg.String()[0]-'1')]
-			d.pendingAction = &action
-			d.actionDraftPath, d.actionDraftError, d.actionProcessResult = "", "", ""
-			d.subView = "confirmAction"
+		default:
+			k := msg.String()
+			actions := d.chooseActions()
+			if len(k) == 1 && k[0] >= '1' && k[0] <= '9' && int(k[0]-'1') < len(actions) {
+				action := actions[int(k[0]-'1')]
+				d.pendingAction = &action
+				d.actionDraftPath, d.actionDraftError, d.actionProcessResult = "", "", ""
+				d.subView = "confirmAction"
+			}
 		}
 
 	case "confirmAction":
@@ -3132,7 +3164,11 @@ func (d *Dashboard) UpdateCostDiff(change float64, lastCost, currentCost float64
 func (d Dashboard) renderSubView(h int) string {
 	switch d.subView {
 	case "chooseAction":
-		return "Prepare a local remediation draft\n\n[1] Stop\n[2] Start\n[3] Delete\n\nThese are candidate actions, not confirmed provider capabilities.\nThe CLI must validate provider support and asks for confirmation.\nNo changes are made by selecting an action.\n\n[Esc] Cancel"
+		var opts strings.Builder
+		for i, a := range d.chooseActions() {
+			fmt.Fprintf(&opts, "[%d] %s\n", i+1, a.Label)
+		}
+		return "Prepare a local remediation draft\n\n" + opts.String() + "\nThese are candidate actions, not confirmed provider capabilities.\nThe CLI must validate provider support and asks for confirmation.\nNo changes are made by selecting an action.\n\n[Esc] Cancel"
 
 	case "confirmAction":
 		if d.pendingAction == nil || d.selected == nil {
