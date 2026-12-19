@@ -62,14 +62,7 @@ func (s *FileStore) Begin(planDigest string) (*Journal, error) {
 		f.Close()
 		return nil, ErrTargetBusy
 	}
-	dir, err := os.Open(s.Dir)
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	err = dir.Sync()
-	dir.Close()
-	if err != nil {
+	if err := fslock.SyncDir(s.Dir); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("sync journal directory: %w", err)
 	}

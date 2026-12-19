@@ -86,7 +86,7 @@ func atomicProjectFile(root *os.Root, path string, raw []byte) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return fslock.SyncOpenDir(d)
 }
 
 func readProject(dir string) (Project, error) {
@@ -188,7 +188,7 @@ func recoverProject(dir string, root *os.Root) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return fslock.SyncOpenDir(d)
 }
 
 func OpenPolicyProject(dir string) (Project, error) {
@@ -331,5 +331,5 @@ func archiveProjectCheckpoint(dir string, root *os.Root) error {
 		return err
 	}
 	defer d.Close()
-	return d.Sync()
+	return fslock.SyncOpenDir(d)
 }
