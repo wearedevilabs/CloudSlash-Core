@@ -12,8 +12,8 @@ set -euo pipefail
 
 version="${1:-}"
 push="${2:-}"
-if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "usage: $0 vMAJOR.MINOR.PATCH [--push]" >&2
+if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+  echo "usage: $0 vMAJOR.MINOR.PATCH[-beta.N] [--push]" >&2
   exit 2
 fi
 
