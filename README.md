@@ -108,6 +108,10 @@ brew install drskyle/tap/cloudslash
 curl -fsSL https://cloudslash.dev/install.sh | bash
 ```
 
+### Windows (experimental)
+
+Download `cloudslash_Windows_x86_64.zip` (or `arm64`) from the [latest release](https://github.com/wearedevilabs/CloudSlash-Core/releases/latest), unzip, and put `cloudslash.exe` on your `PATH`. Use Windows Terminal for the TUI. The Linux-only plugin sandbox (seccomp) and the OS keychain integration are not available on Windows; set credentials through environment variables.
+
 ### Build from source (Go 1.25+)
 
 ```bash
