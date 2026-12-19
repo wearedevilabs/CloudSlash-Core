@@ -176,28 +176,35 @@ func RenderForm(f FormView, width int) (string, error) {
 		}
 		label += strings.Repeat(" ", max(0, labelW-lipgloss.Width(label)))
 
-		// Values are one line each: collapse whitespace and trim to the pane so a
-		// large JSON blob can never push the other fields out of view.
+		// Code values stay on one line so a large JSON blob can never push the
+		// other fields out of view. Prose wraps under the label, up to four lines.
 		value := strings.Join(strings.Fields(field.Value), " ")
 		room := max(8, width-labelW-3)
-		if lipgloss.Width(value) > room {
-			value = string([]rune(value)[:max(1, room-1)]) + "…"
+		lines := wrapValue(value, room, 1)
+		if field.Type != "code" {
+			lines = wrapValue(value, room, 4)
 		}
 
-		var styled string
-		switch {
-		case field.Type == "code" || field.ReadOnly:
-			styled = sGray.Render(value)
-		case field.Type == "number":
-			styled = sOrange.Render(value)
-		case field.Type == "boolean" && value == "true":
-			styled = sEmerald.Render(value)
-		case field.Type == "boolean":
-			styled = sRose.Render(value)
-		default:
-			styled = sGray.Render(value)
+		for i, ln := range lines {
+			var styled string
+			switch {
+			case field.Type == "code" || field.ReadOnly:
+				styled = sGray.Render(ln)
+			case field.Type == "number":
+				styled = sOrange.Render(ln)
+			case field.Type == "boolean" && ln == "true":
+				styled = sEmerald.Render(ln)
+			case field.Type == "boolean":
+				styled = sRose.Render(ln)
+			default:
+				styled = sGray.Render(ln)
+			}
+			lead := label
+			if i > 0 {
+				lead = strings.Repeat(" ", labelW)
+			}
+			sb.WriteString(sViolet.Render(lead) + "  " + styled + "\n")
 		}
-		sb.WriteString(sViolet.Render(label) + "  " + styled + "\n")
 	}
 
 	return sb.String(), nil
@@ -404,4 +411,46 @@ func (b *ViewModelBuilder) BuildTextView(content string, highlightLanguage strin
 		return nil, err
 	}
 	return tv, nil
+}
+
+// wrapValue breaks text at spaces into lines of at most width cells, keeping at
+// most maxLines lines and ending the last with an ellipsis when text was cut.
+func wrapValue(text string, width, maxLines int) []string {
+	if text == "" {
+		return []string{""}
+	}
+	var lines []string
+	cur := ""
+	for _, word := range strings.Fields(text) {
+		for lipgloss.Width(word) > width {
+			cut := []rune(word)[:width]
+			if cur != "" {
+				lines = append(lines, cur)
+				cur = ""
+			}
+			lines = append(lines, string(cut))
+			word = string([]rune(word)[width:])
+		}
+		switch {
+		case cur == "":
+			cur = word
+		case lipgloss.Width(cur)+1+lipgloss.Width(word) <= width:
+			cur += " " + word
+		default:
+			lines = append(lines, cur)
+			cur = word
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		last := []rune(lines[maxLines-1])
+		if len(last) >= width {
+			last = last[:width-1]
+		}
+		lines[maxLines-1] = string(last) + "…"
+	}
+	return lines
 }
