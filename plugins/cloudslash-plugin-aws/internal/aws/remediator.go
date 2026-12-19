@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	elbv2 "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -62,6 +63,16 @@ func Remediate(ctx context.Context, req *pb.RemediateRequest) (*pb.RemediateResp
 		return remediateEBSVolume(ctx, cfg, id, action, req.DryRun)
 	case "rds/db-instance":
 		return remediateRDS(ctx, cfg, id, action, req.DryRun)
+	case "ec2/eip":
+		return remediateElasticIP(ctx, ec2.NewFromConfig(cfg), id, action, req.DryRun)
+	case "ec2/snapshot":
+		return remediateSnapshot(ctx, ec2.NewFromConfig(cfg), id, action, req.DryRun)
+	case "ec2/natgateway":
+		return remediateNATGateway(ctx, ec2.NewFromConfig(cfg), id, action, req.DryRun)
+	case "ec2/eni":
+		return remediateNetworkInterface(ctx, ec2.NewFromConfig(cfg), id, action, req.DryRun, req.Properties)
+	case "elbv2/loadbalancer":
+		return remediateLoadBalancer(ctx, elbv2.NewFromConfig(cfg), id, action, req.DryRun)
 	default:
 		return &pb.RemediateResponse{Success: false, Error: fmt.Sprintf("unsupported resource %s/%s", service, typ)}, nil
 	}
@@ -235,6 +246,14 @@ func validateRemediationAction(service, typ, action string) error {
 		}
 	case "rds/db-instance":
 		if action == "start" || action == "stop" || action == "delete" {
+			return nil
+		}
+	case "ec2/eip", "ec2/snapshot", "elbv2/loadbalancer":
+		if action == "delete" {
+			return nil
+		}
+	case "ec2/natgateway", "ec2/eni":
+		if action == "delete" || action == "restore" {
 			return nil
 		}
 	}
