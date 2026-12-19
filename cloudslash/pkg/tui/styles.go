@@ -54,7 +54,6 @@ var (
 	StyleBadgeRisk    = DefaultTheme.Style(DefaultTheme.StatusRiskBg).Foreground(DefaultTheme.StatusRisk).Bold(true)
 
 	StyleKeyBadge = DefaultTheme.Style(ColorSurface).Foreground(ColorIndigo).Bold(true).Padding(0, 1)
-	StyleDemoBadge = DefaultTheme.Style(DefaultTheme.StatusFlagBg).Foreground(DefaultTheme.StatusFlag).Bold(true).Padding(0, 1)
 
 	StyleTabActive   = DefaultTheme.Style(ColorSurface).Foreground(ColorTextPrimary).Bold(true).Padding(0, 1)
 	StyleTabInactive = DefaultTheme.Style(ColorSurface).Foreground(ColorTextSecondary).Padding(0, 1)

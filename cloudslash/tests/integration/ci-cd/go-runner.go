@@ -203,7 +203,6 @@ func (r *Runner) runScan(tc *TestConfig, outputDir string) (int, error) {
 		"--region", "us-east-1",
 		"--output-dir", outputDir,
 		"--json",
-		"--mock",
 	}
 
 	if tc.Baseline {

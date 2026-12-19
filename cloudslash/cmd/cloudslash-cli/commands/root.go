@@ -77,7 +77,6 @@ func init() {
 	viper.BindPFlag("output_dir", rootCmd.PersistentFlags().Lookup("output-dir"))
 	viper.BindPFlag("otel_endpoint", rootCmd.PersistentFlags().Lookup("otel-endpoint"))
 
-	rootCmd.PersistentFlags().BoolVar(&config.MockMode, "mock", false, "Run in synthetic test mode (internal)")
 	_ = rootCmd.PersistentFlags().MarkHidden("mock")
 
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
@@ -228,7 +227,6 @@ func renderFutureGlassHelp(cmd *cobra.Command) {
 
 	if cmd == rootCmd {
 		fmt.Println(titleStyle.Render("EXAMPLES"))
-		fmt.Println("  cs tui --demo                      # Explore the 7-tab TUI sandbox offline")
 		fmt.Println("  cs plugin install aws              # Install a verified provider plugin (aws, gcp, github)")
 		fmt.Println("  cs plugin disable github           # Enable/disable installed plugins")
 		fmt.Println("  cs scan -p aws                     # Read-only scan using a specific plugin")

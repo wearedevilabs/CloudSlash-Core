@@ -128,7 +128,6 @@ func runScan(cmd *cobra.Command, args []string) {
 		OutputDir:            config.OutputDir,
 		OtelEndpoint:         config.OtelEndpoint,
 		StrictMode:           scanFailOn != "none",
-		MockMode:             config.MockMode,
 		AllowUnsignedPlugins: scanAllowUnsigned,
 		EnabledPlugins:       scanPlugins,
 		Parallel: engine.ParallelConfig{
@@ -370,5 +369,4 @@ func printCleanScanFailure(runErr error) {
 	fmt.Fprintln(os.Stderr, "  • Connect a plugin safely: cs plugin auth <plugin>")
 	fmt.Fprintln(os.Stderr, "  • Run a single plugin:     cs scan -p <plugin>")
 	fmt.Fprintln(os.Stderr, "  • Disable unused plugin:   cs plugin disable <plugin>")
-	fmt.Fprintln(os.Stderr, "  • Try offline demo TUI:    cs tui --demo")
 }

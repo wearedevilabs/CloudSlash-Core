@@ -51,7 +51,6 @@ type Config struct {
 	ProjectID        string
 	SubscriptionID   string
 	TFStatePath      string
-	MockMode         bool
 	RequiredTags     string
 	SlackWebhook     string
 	SlackChannel     string
@@ -322,13 +321,7 @@ func (e *Engine) Run(ctx context.Context) (bool, *graph.Graph, *swarm.Engine, er
 	e.Swarm.Start(ctx)
 	defer e.Swarm.Stop()
 
-	// Execute strategy.
-	if e.config.MockMode {
-		runMockMode(ctx, e)
-		return true, e.Graph, e.Swarm, nil
-	}
-
-	// Real mode.
+	// Real pipeline.
 	done := runRealPipeline(ctx, e)
 
 	// Await completion.

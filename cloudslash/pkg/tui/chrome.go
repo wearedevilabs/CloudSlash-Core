@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
 	"charm.land/lipgloss/v2"
+	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -130,9 +130,6 @@ func (d Dashboard) renderTopChrome() string {
 	case d.horizonSyncing:
 		pillText = d.spinner.View() + " SYNCING..."
 		pillFg = th.StatusInfo
-	case d.demoMode:
-		pillText = g.Risk + " DEMO SNAPSHOT"
-		pillFg = th.StatusFlag
 	case d.horizonLoggedIn:
 		pillText = g.Optimal + " HORIZON " + g.Optimal + " SYNCED"
 		pillFg = th.StatusOptimal
@@ -166,9 +163,7 @@ func (d Dashboard) renderBottomChrome() string {
 	g := th.Glyphs
 
 	snapLabel := "Snapshot: " + time.Now().UTC().Format("2006-01-02 15:04 UTC") + " · BadgerDB"
-	if d.demoMode {
-		snapLabel = "Snapshot: DEMO · Synthetic Graph"
-	} else if d.horizonLastSnap != "" {
+	if d.horizonLastSnap != "" {
 		snapLabel = "Snapshot: " + d.horizonLastSnap + " · BadgerDB"
 	}
 

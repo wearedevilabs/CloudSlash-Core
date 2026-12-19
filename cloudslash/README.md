@@ -36,7 +36,6 @@ Upgrade anytime with `cs upgrade` or `brew upgrade cloudslash`.
 Built on **Bubble Tea v2** and **Lip Gloss v2** with adaptive light/dark detection, `NO_COLOR` support, `--ascii` 1-cell glyph mode, responsive breakpoints (`80×24` splits up to `160×48+` monitors), full mouse + wheel support, and hermetic TTY/log isolation (`~/.cloudslash/logs/tui.log`).
 
 ```bash
-cs tui --demo          # Explore immediately with sample multi-cloud data
 cs tui                 # Run against your local installed plugins
 cs tui --ascii         # Pure 1-cell ASCII glyphs for legacy terminals
 ```
@@ -98,7 +97,6 @@ cs policy init                             # Create starter CEL policy pack (~/.
 cs policy list                             # List all active policy files and compiled CEL rules
 cs policy validate rules.yaml              # Compile & type-check CEL expressions
 cs policy test rules.yaml                  # Dry-run compiled CEL rules against latest scan snapshot
-cs policy test rules.yaml --demo           # Dry-run compiled CEL rules against 10,730-node synthetic graph
 ```
 
 ### Plugins & Live Registry

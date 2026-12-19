@@ -18,6 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/DrSkyle/cloudslash/v2/pkg/auth"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/audit"
@@ -26,10 +30,6 @@ import (
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
 	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
 	"github.com/DrSkyle/cloudslash/v2/pkg/tui/theme"
-	"charm.land/bubbles/v2/spinner"
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 )
 
 // ── Mode constants ────────────────────────────────────────────────────────────
@@ -75,12 +75,11 @@ var (
 
 // ── BubbleTea message types ───────────────────────────────────────────────────
 
-// ScanFunc executes a local or demo scan in the background and returns the graph.
-type ScanFunc func(ctx context.Context, demo bool) (*graph.Graph, error)
+// ScanFunc executes a read-only scan in the background and returns the graph.
+type ScanFunc func(ctx context.Context) (*graph.Graph, error)
 
 type scanCompletedMsg struct {
 	graph *graph.Graph
-	demo  bool
 	err   error
 }
 
@@ -413,13 +412,12 @@ type Dashboard struct {
 	paletteCursor int
 	aiOpen        bool
 
-	// Async scan & demo mode state
+	// Async scan state
 	graph    *graph.Graph
 	edges    []EdgeSummary
 	scanFn   ScanFunc
 	scanning bool
 	scanErr  string
-	demoMode bool
 	spinner  spinner.Model
 
 	// Mode 1 + 2 — live node stream
@@ -518,7 +516,7 @@ type Dashboard struct {
 	unseenTabs        map[int]bool
 	wasteGroupMode    int    // 0=Flat, 1=Provider, 2=Action
 	wasteActionFilter string // "" | DELETE | SHRINK | RECLAIM | BLOCK
-	ledgerSection     int // 0=[A] Local Staged | 1=[B] Horizon Handoffs | 2=[C] Audit Ledger | 3=[D] Rollback Capsules
+	ledgerSection     int    // 0=[A] Local Staged | 1=[B] Horizon Handoffs | 2=[C] Audit Ledger | 3=[D] Rollback Capsules
 	sauCapsules       []capsule.Capsule
 	capsuleCursor     int
 	sauConfirmInput   textinput.Model
@@ -595,9 +593,8 @@ func NewDashboardFromGraph(g *graph.Graph) *Dashboard {
 
 // NewDashboardWithScanner creates a Dashboard that immediately opens the TUI
 // with a spinner while scanFn runs asynchronously in the background.
-func NewDashboardWithScanner(demo bool, scanFn ScanFunc) *Dashboard {
+func NewDashboardWithScanner(scanFn ScanFunc) *Dashboard {
 	d := NewDashboard()
-	d.demoMode = demo
 	d.scanFn = scanFn
 	if scanFn != nil {
 		d.scanning = true
@@ -743,7 +740,7 @@ func nodeToMap(n *graph.Node) map[string]interface{} {
 func (d Dashboard) Init() tea.Cmd {
 	cmds := []tea.Cmd{tea.RequestBackgroundColor, loadConfigCmd(), loadAuditCmd(), loadCapsulesCmd(), loadHorizonStatusCmd(), loadPluginsCmd()}
 	if d.scanning && d.scanFn != nil {
-		cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, d.demoMode))
+		cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn))
 	}
 	return tea.Batch(cmds...)
 }
@@ -770,11 +767,8 @@ func loadHorizonStatusCmd() tea.Cmd {
 	}
 }
 
-func syncToHorizonCmd(g *graph.Graph, demo bool) tea.Cmd {
+func syncToHorizonCmd(g *graph.Graph) tea.Cmd {
 	return func() tea.Msg {
-		if demo {
-			return horizonSyncMsg{err: fmt.Errorf("demo mode snapshots are local only; switch to live scan [D] to sync")}
-		}
 		if g != nil {
 			if err := ops.SaveSnapshot(g); err != nil {
 				return horizonSyncMsg{err: fmt.Errorf("save snapshot: %w", err)}
@@ -854,15 +848,15 @@ func reviewHorizonPlanCmd(planID string, dryRun bool) tea.Cmd {
 	})
 }
 
-func runScanCmd(fn ScanFunc, demo bool) tea.Cmd {
+func runScanCmd(fn ScanFunc) tea.Cmd {
 	return func() tea.Msg {
 		if fn == nil {
-			return scanCompletedMsg{demo: demo, err: fmt.Errorf("no scanner configured")}
+			return scanCompletedMsg{err: fmt.Errorf("no scanner configured")}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		g, err := fn(ctx, demo)
-		return scanCompletedMsg{graph: g, demo: demo, err: err}
+		g, err := fn(ctx)
+		return scanCompletedMsg{graph: g, err: err}
 	}
 }
 
@@ -1254,14 +1248,13 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case scanCompletedMsg:
 		d.scanning = false
-		d.demoMode = msg.demo
 		if msg.err != nil {
 			d.scanErr = msg.err.Error()
 			if isNoPluginsErr(d.scanErr) {
 				if msg.graph != nil {
 					d.loadGraph(msg.graph)
 				}
-				cmds = append(cmds, d.setStatus("No active plugins — press [7] to install plugins or [D] for Demo Sandbox"))
+				cmds = append(cmds, d.setStatus("No active plugins — press [7] to install plugins to inspect plugins"))
 			} else if msg.graph != nil {
 				d.loadGraph(msg.graph)
 				cmds = append(cmds, d.setStatus("Partial scan: "+msg.err.Error()))
@@ -1271,11 +1264,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			d.scanErr = ""
 			d.loadGraph(msg.graph)
-			label := "Scan complete"
-			if msg.demo {
-				label = "Demo environment loaded"
-			}
-			cmds = append(cmds, d.setStatus(fmt.Sprintf("%s · %d resources", label, d.total)))
+			cmds = append(cmds, d.setStatus(fmt.Sprintf("Scan complete · %d resources", d.total)))
 		}
 		cmds = append(cmds, loadAuditCmd(), loadCapsulesCmd())
 		return d, tea.Batch(cmds...)
@@ -1293,7 +1282,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return d, nil
 
 	case capsulesLoadedMsg:
-		if !d.demoMode {
+		{
 			d.sauCapsules = msg.capsules
 			if d.capsuleCursor >= len(d.sauCapsules) {
 				d.capsuleCursor = max(0, len(d.sauCapsules)-1)
@@ -1455,21 +1444,7 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if d.scanFn != nil && !d.scanning {
 				d.scanning = true
 				d.scanErr = ""
-				cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, d.demoMode), d.setStatus("Rescanning infrastructure..."))
-			}
-		case "d", "m":
-			if d.scanFn != nil && !d.scanning {
-				d.scanning = true
-				d.scanErr = ""
-				nextDemo := !d.demoMode
-				label := "Switching to live scan..."
-				if nextDemo {
-					label = "Loading synthetic demo environment..."
-				}
-				cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn, nextDemo), d.setStatus(label))
-			} else if d.scanFn == nil {
-				d.demoMode = !d.demoMode
-				cmds = append(cmds, d.setStatus("Toggled demo flag"))
+				cmds = append(cmds, d.spinner.Tick, runScanCmd(d.scanFn), d.setStatus("Rescanning infrastructure..."))
 			}
 		case "/":
 			if d.mode == ModeOverview || d.mode == ModeResources {
@@ -2659,22 +2634,9 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				*cmds = append(*cmds, d.setStatus("Capsule "+c.ID+" is already reverted"))
 				break
 			}
-			if d.demoMode {
-				now := time.Now().UTC()
-				c.Reverted = true
-				c.RevertedAt = &now
-				c.RevertStatus = "demo-reverted"
-				d.sauLog = append([]sauItem{{
-					TS:     now.Format("2006-01-02 15:04:05"),
-					Action: "RESTORE",
-					Node:   c.CRN,
-					Rule:   "demo-revert",
-				}}, d.sauLog...)
-				*cmds = append(*cmds, d.setStatus("[DEMO] Reverted single resource "+c.CRN+" via "+c.RollbackAction))
-			} else {
-				d.actionDraftBusy = true
-				*cmds = append(*cmds, revertCRNCmd(c.CRN, false), d.setStatus("Reverting single resource "+c.CRN+"..."))
-			}
+			d.actionDraftBusy = true
+			*cmds = append(*cmds, revertCRNCmd(c.CRN, false), d.setStatus("Reverting single resource "+c.CRN+"..."))
+
 		case "v":
 			if len(d.sauCapsules) == 0 {
 				*cmds = append(*cmds, d.setStatus("No S.A.U. rollback capsules available yet"))
@@ -2686,65 +2648,13 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 				*cmds = append(*cmds, d.setStatus("Selected capsule is standalone — press [u] to revert single resource"))
 				break
 			}
-			if d.demoMode {
-				now := time.Now().UTC()
-				revertedCount := 0
-				// sauCapsules is already ordered newest-first (LIFO).
-				for i := range d.sauCapsules {
-					if d.sauCapsules[i].PlanID == planID && !d.sauCapsules[i].Reverted {
-						d.sauCapsules[i].Reverted = true
-						d.sauCapsules[i].RevertedAt = &now
-						d.sauCapsules[i].RevertStatus = "demo-reverted"
-						d.sauLog = append([]sauItem{{
-							TS:     now.Format("2006-01-02 15:04:05"),
-							Action: "RESTORE",
-							Node:   d.sauCapsules[i].CRN,
-							Rule:   "demo-plan-lifo",
-						}}, d.sauLog...)
-						revertedCount++
-					}
-				}
-				*cmds = append(*cmds, d.setStatus(fmt.Sprintf("[DEMO] Reverted entire plan %s (%d resource(s) in reverse LIFO order)", planID, revertedCount)))
-			} else {
-				d.actionDraftBusy = true
-				*cmds = append(*cmds, revertPlanCmd(planID, false), d.setStatus("Reverting entire plan "+planID+" in LIFO order..."))
-			}
+			d.actionDraftBusy = true
+			*cmds = append(*cmds, revertPlanCmd(planID, false), d.setStatus("Reverting entire plan "+planID+" in LIFO order..."))
+
 		case "l":
-			if d.demoMode {
-				if len(d.sauCapsules) == 0 {
-					*cmds = append(*cmds, d.setStatus("[DEMO] No un-reverted capsules to undo"))
-					break
-				}
-				now := time.Now().UTC()
-				var targetPlan string
-				revertedCount := 0
-				for i := range d.sauCapsules {
-					if !d.sauCapsules[i].Reverted {
-						targetPlan = d.sauCapsules[i].PlanID
-						if targetPlan == "" {
-							d.sauCapsules[i].Reverted = true
-							d.sauCapsules[i].RevertedAt = &now
-							d.sauCapsules[i].RevertStatus = "demo-reverted"
-							revertedCount = 1
-						}
-						break
-					}
-				}
-				if targetPlan != "" {
-					for i := range d.sauCapsules {
-						if d.sauCapsules[i].PlanID == targetPlan && !d.sauCapsules[i].Reverted {
-							d.sauCapsules[i].Reverted = true
-							d.sauCapsules[i].RevertedAt = &now
-							d.sauCapsules[i].RevertStatus = "demo-reverted"
-							revertedCount++
-						}
-					}
-				}
-				*cmds = append(*cmds, d.setStatus(fmt.Sprintf("[DEMO] Undid latest intervention (%d resource(s))", revertedCount)))
-			} else {
-				d.actionDraftBusy = true
-				*cmds = append(*cmds, revertLastCmd(false), d.setStatus("Undoing latest S.A.U. intervention..."))
-			}
+			d.actionDraftBusy = true
+			*cmds = append(*cmds, revertLastCmd(false), d.setStatus("Undoing latest S.A.U. intervention..."))
+
 		case "p":
 			*cmds = append(*cmds, buildLocalPlanCmd(d.graph, d.wasteNodes()))
 		case "b":
@@ -2782,7 +2692,7 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 		case "s":
 			if !d.horizonSyncing {
 				d.horizonSyncing = true
-				*cmds = append(*cmds, d.spinner.Tick, syncToHorizonCmd(d.graph, d.demoMode), d.setStatus("Syncing snapshot to Horizon..."))
+				*cmds = append(*cmds, d.spinner.Tick, syncToHorizonCmd(d.graph), d.setStatus("Syncing snapshot to Horizon..."))
 			}
 		case "f":
 			*cmds = append(*cmds, loadHorizonPlansCmd(), d.setStatus("Refreshing Horizon signed plans..."))
@@ -2790,24 +2700,11 @@ func (d Dashboard) updateMode(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Model, 
 			if d.ledgerSection == 3 && len(d.sauCapsules) > 0 {
 				cur := clampInt(d.capsuleCursor, 0, len(d.sauCapsules)-1)
 				c := d.sauCapsules[cur]
-				if d.demoMode {
-					d.actionDraftError = ""
-					d.actionDraftBusy = false
-					d.actionDraftPath = "(demo rollback simulation)"
-					d.actionProcessResult = fmt.Sprintf("[DEMO] Rollback preflight ready: %s -> %s (capsule %s).", c.CRN, c.RollbackAction, c.ID)
-					d.subView = "actionReview"
-				} else {
-					d.actionDraftBusy = true
-					*cmds = append(*cmds, revertCRNCmd(c.CRN, true), d.setStatus("Dry-run verifying rollback for "+c.CRN+"..."))
-				}
+				d.actionDraftBusy = true
+				*cmds = append(*cmds, revertCRNCmd(c.CRN, true), d.setStatus("Dry-run verifying rollback for "+c.CRN+"..."))
+
 			} else if d.ledgerSection == 0 && planCount > 0 {
-				if d.demoMode {
-					d.actionDraftError = ""
-					d.actionDraftBusy = false
-					d.actionDraftPath = "(demo simulation)"
-					d.actionProcessResult = fmt.Sprintf("[DEMO] Preflight passed: %d actions verified (0 blocking edges, -%s/mo).", planCount, theme.FormatCurrency(d.localPlanSavings()))
-					d.subView = "actionReview"
-				} else if path, err := d.saveLocalPlan(); err != nil {
+				if path, err := d.saveLocalPlan(); err != nil {
 					*cmds = append(*cmds, d.setStatus("Dry-run save failed: "+err.Error()))
 				} else {
 					d.actionDraftPath = path
@@ -3025,72 +2922,7 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 			}
 			d.sauConfirmInput.SetValue("")
 			d.sauConfirmInput.Blur()
-			if d.demoMode {
-				// Simulate S.A.U. execution cleanly in demo mode without mutating real cloud accounts.
-				count := 1
-				saved := 0.0
-				nowTS := time.Now().UTC().Format("2006-01-02 15:04Z")
-				if d.pendingAction != nil && d.pendingAction.ID == "auto" && d.localPlan != nil && len(d.localPlan.Actions) > 0 {
-					count = len(d.localPlan.Actions)
-					saved = d.localPlanSavings()
-					demoPlanID := d.localPlan.PlanID
-					if demoPlanID == "" {
-						demoPlanID = "demo-plan-" + time.Now().UTC().Format("150405")
-					}
-					for i, a := range d.localPlan.Actions {
-						if i >= 25 {
-							break
-						}
-						d.sauLog = append([]sauItem{{
-							TS:     nowTS,
-							Action: strings.ToUpper(a.Action),
-							Node:   a.CRN,
-							Rule:   "demo-ok",
-						}}, d.sauLog...)
-						d.sauCapsules = append([]capsule.Capsule{{
-							ID:             fmt.Sprintf("cap_demo_%d_%d", time.Now().UnixNano(), i+1),
-							PlanID:         demoPlanID,
-							Seq:            i + 1,
-							CRN:            a.CRN,
-							Provider:       "demo",
-							Action:         a.Action,
-							RollbackAction: capsule.DefaultRollbackVerb(a.Action, nil),
-							Snapshot:       map[string]string{"demo_snapshot": "pre_change_state", "plan_id": demoPlanID},
-							Status:         "applied",
-							ExecutedBy:     "demo",
-							ExecutedAt:     time.Now().UTC(),
-						}}, d.sauCapsules...)
-					}
-					d.localPlan.Actions = nil
-					d.planCursor = 0
-				} else if d.pendingAction != nil && d.selected != nil {
-					saved = d.selected.Cost
-					d.sauLog = append([]sauItem{{
-						TS:     nowTS,
-						Action: strings.ToUpper(d.pendingAction.ID),
-						Node:   d.selected.ID,
-						Rule:   "demo-ok",
-					}}, d.sauLog...)
-					d.sauCapsules = append([]capsule.Capsule{{
-						ID:             fmt.Sprintf("cap_demo_%d", time.Now().UnixNano()),
-						Seq:            1,
-						CRN:            d.selected.ID,
-						Provider:       d.selected.Prov,
-						Action:         d.pendingAction.ID,
-						RollbackAction: capsule.DefaultRollbackVerb(d.pendingAction.ID, nil),
-						Snapshot:       map[string]string{"demo_snapshot": "pre_change_state"},
-						Status:         "applied",
-						ExecutedBy:     "demo",
-						ExecutedAt:     time.Now().UTC(),
-					}}, d.sauCapsules...)
-				}
-				d.actionDraftBusy = false
-				d.actionDraftError = ""
-				d.actionDraftPath = "(demo simulation — no live cloud mutations)"
-				d.actionProcessResult = fmt.Sprintf("[DEMO] Simulated %d safe action(s) (-%s/mo). Capsules saved in Mode 6 [D] Rollback Capsules.", count, theme.FormatCurrency(saved))
-				d.subView = "actionReview"
-				break
-			}
+
 			if d.pendingAction != nil && d.pendingAction.ID == "auto" && d.localPlan != nil {
 				if path, err := d.saveLocalPlan(); err != nil {
 					*cmds = append(*cmds, d.setStatus("Save batch plan failed: "+err.Error()))
@@ -3151,13 +2983,13 @@ func (d Dashboard) updateSubView(msg tea.KeyPressMsg, cmds *[]tea.Cmd) (tea.Mode
 // pure presentation layer over Core.
 func (d *Dashboard) triggerAutoDecide(cmds *[]tea.Cmd) {
 	var plan *remediation.Plan
-	if d.graph != nil && !d.demoMode {
+	if d.graph != nil {
 		plan = remediation.BuildPlan(d.graph, "cloudslash-sau-auto")
 	} else {
 		waste := d.wasteNodes()
 		cands := make([]remediation.Candidate, 0, len(waste))
 		for _, n := range waste {
-			cands = append(cands, nodeRowToCandidate(n, d.demoMode))
+			cands = append(cands, nodeRowToCandidate(n, false))
 		}
 		plan = remediation.BuildPlanFromCandidates(cands, "cloudslash-sau-auto")
 	}
@@ -3252,9 +3084,7 @@ func (d Dashboard) renderScanningState(h int) string {
 		Width(min(64, max(20, d.w-4)))
 
 	label := "Scanning configured plugins and local sources..."
-	if d.demoMode {
-		label = "Generating synthetic demo environment..."
-	}
+
 	content := []string{
 		StyleIndigo.Render("◆ ") + StyleTitle.Render("CloudSlash Horizon"),
 		StyleCaption.Render(rule(min(56, max(10, d.w-12)))),

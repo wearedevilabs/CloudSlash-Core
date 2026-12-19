@@ -32,14 +32,12 @@ var TuiCmd = &cobra.Command{
 }
 
 var (
-	tuiDemo          bool
 	tuiAllowUnsigned bool
 	tuiASCII         bool
 	tuiPlugins       []string
 )
 
 func init() {
-	TuiCmd.Flags().BoolVar(&tuiDemo, "demo", false, "Explore the dashboard with a clearly-labelled synthetic demo environment (no provider credentials needed)")
 	TuiCmd.Flags().BoolVar(&tuiAllowUnsigned, "allow-unsigned", false, "Allow execution of unsigned local plugins (for plugin development)")
 	TuiCmd.Flags().BoolVar(&tuiASCII, "ascii", false, "Use 1-cell ASCII fallback glyphs instead of Unicode geometric marks")
 	TuiCmd.Flags().StringSliceVarP(&tuiPlugins, "plugin", "p", nil, "Only run specific plugin(s), e.g. -p aws (default: all active plugins)")
@@ -52,11 +50,8 @@ func runTUI(cmd *cobra.Command) {
 	baseCfg.AllowUnsignedPlugins = tuiAllowUnsigned
 	baseCfg.EnabledPlugins = tuiPlugins
 
-	scanFn := func(ctx context.Context, demo bool) (*graph.Graph, error) {
-		cfg := baseCfg
-		cfg.MockMode = demo
-
-		e, err := engine.New(ctx, engine.WithConfig(cfg))
+	scanFn := func(ctx context.Context) (*graph.Graph, error) {
+		e, err := engine.New(ctx, engine.WithConfig(baseCfg))
 		if err != nil {
 			return nil, fmt.Errorf("engine init failed: %w", err)
 		}
@@ -64,7 +59,7 @@ func runTUI(cmd *cobra.Command) {
 		if runErr != nil && runErr != engine.ErrPartialResult {
 			return g, runErr
 		}
-		if !demo && g != nil {
+		if g != nil {
 			// Persist both local snapshot (~/.cloudslash/latest.snap for `cs policy test`,
 			// `cs diff`, `cs drift`, `cs status`, `cs audit`, `cs chargeback`) and
 			// canonical Horizon snapshot (~/.cloudslash/state/latest.json).
@@ -109,7 +104,7 @@ func runTUI(cmd *cobra.Command) {
 		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}
 
-	m := tui.NewDashboardWithScanner(tuiDemo, scanFn)
+	m := tui.NewDashboardWithScanner(scanFn)
 	if tuiASCII {
 		m.SetASCII(true)
 	}

@@ -179,7 +179,6 @@ func (d Dashboard) renderHelpModal() string {
 		{"/", "Live resource filter"},
 		{"s", "Cycle sort order"},
 		{"r", "Rescan infrastructure"},
-		{"D", "Toggle demo snapshot"},
 		{"Esc", "Step back / close overlay"},
 		{"q / Ctrl+C", "Quit CloudSlash"},
 	}

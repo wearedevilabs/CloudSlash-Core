@@ -129,7 +129,7 @@ func (d Dashboard) executePaletteCommand(id string, cmds *[]tea.Cmd) (Dashboard,
 		*cmds = append(*cmds, d.setStatus("Switched to Plans — press [p] to build local plan"))
 	case "action:sync":
 		d.horizonSyncing = true
-		*cmds = append(*cmds, d.spinner.Tick, syncToHorizonCmd(d.graph, d.demoMode), d.setStatus("Syncing snapshot to Horizon..."))
+		*cmds = append(*cmds, d.spinner.Tick, syncToHorizonCmd(d.graph), d.setStatus("Syncing snapshot to Horizon..."))
 	case "action:fetch":
 		d.switchToMode(ModeLedger, cmds)
 		d.ledgerSection = 1

@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- **Synthetic demo and mock modes**: removed the fake-data generator, `--mock`, `cs tui --demo`, `cs policy test --demo`, `cs mcp --demo` and the TUI demo sandbox. Every finding now comes from a real scan.
+
 ### Added
 - **7-Tab Terminal UI (`cs tui`)**: Overview, Resources & Inspector, Waste, Carbon Intensity (SCI), Dinic Min-Cut Topology, Plans & Local Audit Ledger, and Plugin Manager.
-- **Live & Demo Modes in TUI**: Runs live plugin scans by default with `[r]` in-place rescan and `--demo` / `[D]` toggle for offline exploration.
+- **Live scans in TUI**: Runs live, read-only plugin scans with `[r]` in-place rescan.
 - **Horizon Sync & Signed Plan Handoff**: Sync local snapshots (`cs sync` / `[S]`), fetch signed plans (`[f]`), preview dry-runs (`[R]`), and execute v2 signed plans via `planexec` with local execution journaling (`~/.cloudslash/planexec`) and tamper-evident audit logging (`~/.cloudslash/audit`).
 - **Complete Plugin Scaffolder (`cs plugin create`)**: Scaffolds compiling Go plugins wired to the in-repo `github.com/DrSkyle/cloudslash-plugin-sdk` through a local `replace` directive with both `Provider` and `Remediator` registered, plus hyphenated-name support and `cs plugin dev` local installation.
 - **Script Plugin Runtime**: Run discovery plugins written in Python, Bash, or Node.js via `plugins/cloudslash-plugin-script`.
