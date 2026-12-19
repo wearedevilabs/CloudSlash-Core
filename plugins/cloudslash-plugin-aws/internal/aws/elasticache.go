@@ -69,7 +69,7 @@ func (s *ElasticacheScanner) ScanClusters(ctx context.Context) error {
 
 			// Fetch metrics.
 
-			go s.enrichClusterMetrics(ctx, id, clusterCRN, cluster.CacheNodeType, props)
+			s.Graph.Go(ctx, "enrichClusterMetrics", func(ctx context.Context) { s.enrichClusterMetrics(ctx, id, clusterCRN, cluster.CacheNodeType, props) })
 		}
 	}
 	return nil
@@ -190,9 +190,9 @@ func (s *ElasticacheScanner) enrichClusterMetrics(ctx context.Context, clusterID
 	}
 
 	// Update node.
-	node.Properties["SumConnections7d"] = totalConn
-	node.Properties["SumHits7d"] = totalHits
-	node.Properties["SumMisses7d"] = totalMisses
-	node.Properties["MaxCPU7d"] = maxCPU
-	node.Properties["SumNetworkBytesIn7d"] = totalNet
+	s.Graph.SetProperty(node.CRN, "SumConnections7d", totalConn)
+	s.Graph.SetProperty(node.CRN, "SumHits7d", totalHits)
+	s.Graph.SetProperty(node.CRN, "SumMisses7d", totalMisses)
+	s.Graph.SetProperty(node.CRN, "MaxCPU7d", maxCPU)
+	s.Graph.SetProperty(node.CRN, "SumNetworkBytesIn7d", totalNet)
 }

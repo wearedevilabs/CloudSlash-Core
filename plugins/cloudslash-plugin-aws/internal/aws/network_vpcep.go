@@ -59,7 +59,7 @@ func (s *VpcEndpointScanner) ScanEndpoints(ctx context.Context) error {
 			vpceCRN := toCRN(s.Region, "current", "ec2", "vpc-endpoint", id)
 			s.Graph.AddNode(vpceCRN, props)
 
-			go s.checkFlow(ctx, id, vpceCRN, props)
+			s.Graph.Go(ctx, "checkFlow", func(ctx context.Context) { s.checkFlow(ctx, id, vpceCRN, props) })
 		}
 	}
 	return nil
@@ -108,5 +108,5 @@ func (s *VpcEndpointScanner) checkFlow(ctx context.Context, id string, vpceCRN s
 		}
 	}
 
-	node.Properties["SumBytesProcessed30d"] = totalBytes
+	s.Graph.SetProperty(node.CRN, "SumBytesProcessed30d", totalBytes)
 }

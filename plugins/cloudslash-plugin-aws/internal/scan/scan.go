@@ -15,6 +15,7 @@ import (
 
 	aws "github.com/DrSkyle/cloudslash-plugin-aws/internal/aws"
 	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/scankit"
 )
 
 // Run executes a full scan for the given config and streams nodes and edges to
@@ -79,34 +80,23 @@ func Run(ctx context.Context, config map[string]string, stream pb.Provider_ScanS
 		}
 	}
 
+	// Per-resource metric lookups run in the background. Wait for all of them
+	// before reading node properties, otherwise nodes stream without metrics.
+	if err := c.Wait(); err != nil {
+		logger.Warn("Metric enrichment warning", "error", err)
+		scanErrors = append(scanErrors, fmt.Errorf("metrics: %w", err))
+	}
+
 	// Attach provider-specific metrics as generic node properties so the core's
 	// CEL rules can evaluate them.
 	aws.Enrich(ctx, client.Config, c)
 	aws.FinalizeWaste(c)
 
-	// Stream nodes in batches of 50.
-	const batchSize = 50
-	nodeBatch := c.Nodes()
-	for i := 0; i < len(nodeBatch); i += batchSize {
-		end := i + batchSize
-		if end > len(nodeBatch) {
-			end = len(nodeBatch)
-		}
-		if err := stream.Send(&pb.ScanResponse{Nodes: nodeBatch[i:end]}); err != nil {
-			return err
-		}
+	if err := scankit.StreamNodes(stream, c.Nodes(), scankit.DefaultBatchSize); err != nil {
+		return err
 	}
-
-	// Stream edges in batches of 50.
-	edgeBatch := c.Edges()
-	for i := 0; i < len(edgeBatch); i += batchSize {
-		end := i + batchSize
-		if end > len(edgeBatch) {
-			end = len(edgeBatch)
-		}
-		if err := stream.Send(&pb.ScanResponse{Edges: edgeBatch[i:end]}); err != nil {
-			return err
-		}
+	if err := scankit.StreamEdges(stream, c.Edges(), scankit.DefaultBatchSize); err != nil {
+		return err
 	}
 
 	return errors.Join(scanErrors...)

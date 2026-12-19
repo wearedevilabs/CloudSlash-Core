@@ -87,10 +87,10 @@ func (s *DynamoDBScanner) ScanTables(ctx context.Context) error {
 			s.Graph.AddNode(tableCRN, props)
 
 			// Check auto-scaling.
-			go s.checkAutoScaling(ctx, tableName, props)
+			s.Graph.Go(ctx, "checkAutoScaling", func(ctx context.Context) { s.checkAutoScaling(ctx, tableName, props) })
 
 			// Enrich metrics.
-			go s.enrichTableMetrics(ctx, tableName, props)
+			s.Graph.Go(ctx, "enrichTableMetrics", func(ctx context.Context) { s.enrichTableMetrics(ctx, tableName, props) })
 		}
 	}
 	return nil
@@ -116,7 +116,7 @@ func (s *DynamoDBScanner) checkAutoScaling(ctx context.Context, tableName string
 	// Update node.
 	node := s.Graph.GetNode(toCRN(s.Region, "current", "dynamodb", "table", tableName))
 	if node != nil {
-		node.Properties["HasAutoScaling"] = hasAS
+		s.Graph.SetProperty(node.CRN, "HasAutoScaling", hasAS)
 	}
 }
 
@@ -197,6 +197,6 @@ func (s *DynamoDBScanner) enrichTableMetrics(ctx context.Context, tableName stri
 		}
 	}
 
-	node.Properties["AvgConsumedRCU30d"] = avgConsumedRCU
-	node.Properties["AvgConsumedWCU30d"] = avgConsumedWCU
+	s.Graph.SetProperty(node.CRN, "AvgConsumedRCU30d", avgConsumedRCU)
+	s.Graph.SetProperty(node.CRN, "AvgConsumedWCU30d", avgConsumedWCU)
 }
