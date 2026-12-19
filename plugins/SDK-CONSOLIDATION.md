@@ -3,7 +3,7 @@
 ## Current state
 
 - The canonical SDK source is `cloudslash/sdk` (module `github.com/DrSkyle/cloudslash-plugin-sdk`, Apache-2.0).
-- Core and every plugin in `plugins/` use it through a local `replace` directive (`=> ../../cloudslash/sdk`) with a placeholder version. Nothing in-tree is pinned to a released SDK tag.
+- Core uses it through a local `replace` (`=> ./sdk`). The plugins in `plugins/` and the output of `cs plugin create` are pinned to the published tag `v1.1.0-beta.1`, with no local `replace`. After changing the SDK, publish a new tag with `scripts/release-sdk.sh` and bump the plugins.
 - `cs plugin create` generates a project that requires `v0.0.0` and replaces it with a local path to the SDK, so the generated plugin only builds on a machine that has this repository checked out.
 - Standalone plugin repositories (for example the GCP and GitHub ones) carry their own copy of the SDK under `sdk/`, and the shared workspace repository duplicates Core as well.
 
@@ -20,7 +20,7 @@ Third parties cannot `go get` a stable SDK, the scaffolder output is not portabl
 ## Plan
 
 1. Pick one home for plugins and the SDK. Recommended: this repository for Core and first-party plugins, and one standalone SDK repository that is the only published copy.
-2. Tag the SDK so `go get` works. `scripts/release-sdk.sh vX.Y.Z` mirrors `cloudslash/sdk` into the standalone repository, runs build, vet and tests there, and tags it. It is a dry run unless given `--push`. The standalone repository already has `v0.1.0`, `v1.0.0` and `v2.0.0`, so the next tag must be higher than `v2.0.0`.
+2. Tag the SDK so `go get` works. `scripts/release-sdk.sh vX.Y.Z` mirrors `cloudslash/sdk` into the standalone repository, runs build, vet and tests there, and tags it. It is a dry run unless given `--push`. The module path has no `/v2` suffix, so Go only accepts `v0` and `v1` tags (the existing `v2.0.0` tag cannot be used with `go get`). The current release is `v1.1.0-beta.1`.
 3. Change the scaffolder to require the tagged version and drop the local `replace` unless a `--sdk-path` flag is given.
 4. Update first-party plugin `go.mod` files to the tagged SDK and keep a `go.work` file for local development.
 5. Delete the vendored `sdk/` copies from standalone plugin repositories and archive repositories that only mirror this one.

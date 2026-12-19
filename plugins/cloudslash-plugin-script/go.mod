@@ -2,10 +2,8 @@ module github.com/DrSkyle/cloudslash-plugin-script
 
 go 1.26.3
 
-replace github.com/DrSkyle/cloudslash-plugin-sdk => ../../cloudslash/sdk
-
 require (
-	github.com/DrSkyle/cloudslash-plugin-sdk v0.0.0-00010101000000-000000000000
+	github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1
 	github.com/hashicorp/go-plugin v1.7.0
 )
 

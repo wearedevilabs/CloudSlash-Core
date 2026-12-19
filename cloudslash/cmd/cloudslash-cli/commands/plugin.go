@@ -218,7 +218,7 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 		}
 
 		fmt.Println(title.Render("CLOUDSLASH PLUGIN CREATOR"))
-		fmt.Println(dim.Render("  Build a standalone gRPC provider plugin in seconds (Apache-2.0 SDK v1.0.0)"))
+		fmt.Println(dim.Render("  Build a standalone gRPC provider plugin in seconds (Apache-2.0 SDK v1.1.0-beta.1)"))
 		fmt.Println()
 
 		form := huh.NewForm(
@@ -291,7 +291,7 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 go 1.26
 
 require (
-	github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0
+	github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1
 	github.com/hashicorp/go-plugin v1.7.0
 )
 `, opts.Author, pluginName)
@@ -422,7 +422,7 @@ auth:
 
 	fmt.Println()
 	fmt.Println(accent.Render("  What's inside & how to build:"))
-	fmt.Println(dim.Render("    • Read AGENTS.md inside the folder — full CRN, SDK v1.0.0, S.A.U. & AI-assistant rules"))
+	fmt.Println(dim.Render("    • Read AGENTS.md inside the folder — full CRN, SDK v1.1.0-beta.1, S.A.U. & AI-assistant rules"))
 	fmt.Println(dim.Render("    • Edit main.go  — implement Scan() (and optional Remediate()/Unwind())"))
 	fmt.Println()
 	fmt.Println(accent.Render("  Commands:"))
@@ -669,9 +669,9 @@ func main() {
 // pluginReadmeTmpl contains the developer instructions for a new plugin.
 const pluginReadmeTmpl = `# cloudslash-plugin-{{.NameLower}}
 
-CloudSlash provider plugin for **{{.Name}}** (Apache-2.0, built on ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0`" + `).
+CloudSlash provider plugin for **{{.Name}}** (Apache-2.0, built on ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1`" + `).
 
-> Tip: See **[AGENTS.md](./AGENTS.md)** for the full CRN grammar, SDK v1.0.0 proto reference, TUI property keys, and AI-assistant authoring rules.
+> Tip: See **[AGENTS.md](./AGENTS.md)** for the full CRN grammar, SDK v1.1.0-beta.1 proto reference, TUI property keys, and AI-assistant authoring rules.
 
 ## Quickstart
 
