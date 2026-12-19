@@ -21,7 +21,7 @@ Core has zero knowledge of any cloud vendor or platform — it only understands 
 ### Option 1: Go (Provider + Remediator)
 
 ```bash
-# Scaffold a compiling Go plugin pinned to cloudslash-plugin-sdk v1.0.0
+# Scaffold a compiling Go plugin wired to the in-repo cloudslash-plugin-sdk via a local replace directive
 cs plugin create my-platform
 cd cloudslash-plugin-my-platform
 

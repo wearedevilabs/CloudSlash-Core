@@ -4,7 +4,9 @@
 
 # CloudSlash Horizon
 
-**Open-source, local-first infrastructure graph, CEL policy engine, 7-tab Go TUI & local MCP server for AI agents — powered by SDK-free gRPC plugins.**
+**Find unused cloud resources, see exactly what depends on them, and delete them with an undo button.**
+
+Read-only by default. Runs on your machine. Your credentials never leave it.
 
 [![Release](https://img.shields.io/github/v/release/wearedevilabs/CloudSlash-Core?style=flat-square&color=6E9BFF)](https://github.com/wearedevilabs/CloudSlash-Core/releases/latest)
 [![Stars](https://img.shields.io/github/stars/wearedevilabs/CloudSlash-Core?style=flat-square&color=E5B567)](https://github.com/wearedevilabs/CloudSlash-Core/stargazers)
@@ -44,13 +46,38 @@
   </tr>
 </table>
 
-CloudSlash Horizon turns **any** system you connect — clouds, clusters, repositories, databases, or internal platforms — into a local **BadgerDB dependency graph**. On top of that unified graph it runs:
+## Why CloudSlash
 
-- **Built-in Local MCP Server (`cs mcp`)** — give Claude Code, Cursor, Windsurf, Antigravity, or Codex a read-only, blast-radius-aware view of your entire infrastructure graph and live CEL evaluator, with **zero provider credentials ever sent to an LLM**.
-- **Real `cel-go` Policy Engine (`cs policy`)** — write, compile, validate, and evaluate Common Expression Language guardrails automatically on every scan (`~/.cloudslash/policies/*.yaml`).
-- **7-Mode Terminal Cockpit (`cs tui`)** — Charm v2 (Bubble Tea v2 + Lip Gloss v2) interactive dashboard for topology, blast radius, cost/waste triage, ISO/IEC 21031 carbon, plans, and live plugin management.
-- **Safe Autonomous Unwind (S.A.U.) & Rollback (`cs revert`)** — deterministic dry-run preflight, hard PII/policy blocks, Ed25519 plan verification, opaque **S.A.U. State Capsules** (`~/.cloudslash/sau/capsules/`), automatic mid-plan Saga rollback (`--rollback-on-failure`), and single-resource or whole-plan LIFO undo in both CLI (`cs revert`) and TUI Tab 6 (`[D] Rollback Capsules`).
-- **100% SDK-Free Core** — Core never imports AWS, GCP, Azure, or K8s SDKs. Every platform runs as an isolated gRPC child process built on the **Apache-2.0** [Plugin SDK](cloudslash/sdk) (zero AGPL obligations on your plugins).
+Most "unused resource" tools hand you a list and leave the risky part to you. CloudSlash answers the two questions that stop people from cleaning up:
+
+1. **What depends on this?** Every resource is placed in a local dependency graph, so you see the blast radius before you touch anything.
+2. **Can I undo it?** Deletes are planned, previewed with a dry run, and captured as rollback state, so `cs revert` can restore what a plan removed.
+
+```bash
+brew install drskyle/tap/cloudslash
+cs plugin install aws && cs scan   # read-only; finds idle resources and estimates monthly savings
+cs tui --demo    # no cloud account needed: explore the interface on sample data
+```
+
+### What works today
+
+| Platform | Status | Notes |
+| :--- | :--- | :--- |
+| AWS | **Stable** | Deepest coverage: discovery, cost estimates, dependency edges, reversible remediation |
+| Kubernetes | Experimental | Read-only discovery |
+| GCP, Azure, Linode, Postgres | Experimental | Read-only starter plugins, contributions welcome |
+| Your own system | Plugin SDK | Write a plugin in Go, or in Python/Bash/Node with the [script runtime](plugins/cloudslash-plugin-script/README.md) |
+
+Anything with resources and relationships can become a plugin: Kubernetes, GitHub, databases, SaaS accounts, internal APIs. Core stays free of provider SDKs; every platform runs as an isolated gRPC child process.
+
+### Also included
+
+CloudSlash is built on the same graph, so it also ships:
+
+- **Local MCP server (`cs mcp`)** for read-only, blast-radius-aware access from AI coding agents, with no provider credentials sent to an LLM.
+- **CEL policy engine (`cs policy`)** for guardrails evaluated on every scan.
+- **Terminal cockpit (`cs tui`)** with resources, waste triage, carbon (ISO/IEC 21031 SCI), topology, plans and plugin management.
+- **CI output (`cs scan --format=sarif`)** for pipelines.
 
 ```text
   AWS / GCP / GitHub / K8s / Postgres / Custom Internal APIs
@@ -92,7 +119,7 @@ make build-core
 
 Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
-## 10-Second Quickstart
+## Quickstart
 
 Watch the [CloudSlash AWS demo on YouTube](https://youtu.be/J-7FGFS6YVE?si=kZ1HeLVA94TiOexC) to see how to find unused resources, check what depends on them, and roll back changes.
 
