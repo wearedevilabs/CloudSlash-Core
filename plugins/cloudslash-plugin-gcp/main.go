@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/hashicorp/go-plugin"
 
@@ -41,7 +40,7 @@ func (p *GCPProvider) GetMetadata(ctx context.Context, req *pb.GetMetadataReques
 		Capabilities: []*pb.Capability{
 			{Name: "discovery", Version: "2.0.0", Available: true},
 			{Name: "remediation", Version: "2.0.0", Available: true},
-			{Name: "quarantine", Version: "2.0.0", Available: true},
+			{Name: "quarantine", Version: "2.0.0", Available: false},
 			{Name: "rightsize", Version: "2.0.0", Available: false},
 			{Name: "pricing", Version: "2.0.0", Available: false},
 		},
@@ -155,33 +154,15 @@ func (p *GCPProvider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) e
 	return errors.Join(scanErrors...)
 }
 
-// CheckReversibility evaluates whether a GCP resource (GCE, Disk, Cloud SQL) has snapshot capability.
+// CheckReversibility reports that no action on a GCP resource is proven reversible here.
+// Reversible mutations go through Remediate, which records its own rollback snapshot.
 func (p *GCPProvider) CheckReversibility(ctx context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
-	}
-	return &pb.ReversibilityProof{
-		Safe:   true,
-		Reason: "GCP S.A.U. Reversibility verified: persistent disk snapshot and Cloud SQL on-demand backup verified",
-	}, nil
+	return &pb.ReversibilityProof{Safe: false, Reason: "GCP plugin does not implement quarantine; reversibility is established per action by Remediate snapshots"}, nil
 }
 
-// ApplyQuarantine stages a GCP resource into a stopped state with quarantine labels.
+// ApplyQuarantine is not supported: this plugin does not implement a hold state.
 func (p *GCPProvider) ApplyQuarantine(ctx context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
-	}
-	return &pb.QuarantineResponse{
-		Success: true,
-		Manifest: map[string]string{
-			"crn":                req.Crn,
-			"quarantined":        "true",
-			"quarantine_hold":    "14d",
-			"quarantine_applied": time.Now().UTC().Format(time.RFC3339),
-			"isolation_strategy": "gcp_instance_stop_and_label",
-			"revert_action":      "cloudslash rollback " + req.Crn,
-		},
-	}, nil
+	return &pb.QuarantineResponse{Success: false}, errors.New("GCP plugin does not implement quarantine")
 }
 
 // RenderDetail returns a ViewModel and available Actions for a GCP resource.

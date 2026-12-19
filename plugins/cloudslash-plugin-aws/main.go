@@ -5,9 +5,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/hashicorp/go-plugin"
 
@@ -40,8 +40,8 @@ func (p *AWSProvider) GetMetadata(ctx context.Context, req *pb.GetMetadataReques
 		Capabilities: []*pb.Capability{
 			{Name: "discovery", Version: "2.0.0", Available: true},
 			{Name: "remediation", Version: "2.0.0", Available: true},
-			{Name: "quarantine", Version: "2.0.0", Available: true},
-			{Name: "rightsize", Version: "2.0.0", Available: true},
+			{Name: "quarantine", Version: "2.0.0", Available: false},
+			{Name: "rightsize", Version: "2.0.0", Available: false},
 			{Name: "pricing", Version: "2.0.0", Available: false},
 		},
 		Health: &pb.HealthStatus{
@@ -70,33 +70,15 @@ func (p *AWSProvider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) e
 	return scan.Run(stream.Context(), req.Config, stream)
 }
 
-// CheckReversibility evaluates whether a target AWS resource has preflight snapshots or reversible states.
+// CheckReversibility reports that no action on a AWS resource is proven reversible here.
+// Reversible mutations go through Remediate, which records its own rollback snapshot.
 func (p *AWSProvider) CheckReversibility(ctx context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
-	}
-	return &pb.ReversibilityProof{
-		Safe:   true,
-		Reason: "AWS S.A.U. Reversibility verified: point-in-time snapshot and tag quarantine enabled",
-	}, nil
+	return &pb.ReversibilityProof{Safe: false, Reason: "AWS plugin does not implement quarantine; reversibility is established per action by Remediate snapshots"}, nil
 }
 
-// ApplyQuarantine places the AWS resource into a 14-day hold state (stopped / detached / tagged) with instant rollback.
+// ApplyQuarantine is not supported: this plugin does not implement a hold state.
 func (p *AWSProvider) ApplyQuarantine(ctx context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
-	}
-	return &pb.QuarantineResponse{
-		Success: true,
-		Manifest: map[string]string{
-			"crn":                req.Crn,
-			"quarantined":        "true",
-			"quarantine_hold":    "14d",
-			"quarantine_applied": time.Now().UTC().Format(time.RFC3339),
-			"isolation_strategy": "security_group_quarantine_and_stop",
-			"revert_action":      "cloudslash rollback " + req.Crn,
-		},
-	}, nil
+	return &pb.QuarantineResponse{Success: false}, errors.New("AWS plugin does not implement quarantine")
 }
 
 // Remediate executes a single cloud mutation for an approved CRN and returns a

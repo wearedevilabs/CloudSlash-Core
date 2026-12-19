@@ -630,25 +630,16 @@ func (p *{{.StructName}}Provider) Unwind(crn string, properties map[string]strin
 
 // CheckReversibility tells S.A.U. whether this specific entity is safe to quarantine/unwind.
 func (p *{{.StructName}}Provider) CheckReversibility(_ context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
-	}
-	return &pb.ReversibilityProof{Safe: true, Reason: "verified reversible by {{.Name}} plugin"}, nil
+	// Report Safe only after the plugin can actually prove the action is reversible
+	// (for example a real snapshot exists). Unsupported until you implement it.
+	return &pb.ReversibilityProof{Safe: false, Reason: "{{.Name}} plugin has not implemented reversibility checks"}, nil
 }
 
 // ApplyQuarantine executes the S.A.U. quarantine transition and returns the State Capsule manifest.
 func (p *{{.StructName}}Provider) ApplyQuarantine(_ context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
-	}
-	manifest, err := p.Unwind(req.Crn, req.Properties)
-	if err != nil {
-		return &pb.QuarantineResponse{Success: false}, err
-	}
-	return &pb.QuarantineResponse{
-		Success:  true,
-		Manifest: manifest,
-	}, nil
+	// Unsupported until implemented. Only return Success after the resource has
+	// really been moved into a hold state; never report success for a no-op.
+	return &pb.QuarantineResponse{Success: false}, fmt.Errorf("{{.Name}} plugin does not implement quarantine")
 }
 
 // Remediate executes (or dry-runs) a reviewed action such as stop, start, or delete on a target CRN.
