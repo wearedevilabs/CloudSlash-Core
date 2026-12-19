@@ -4,12 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/DrSkyle/cloudslash/v2/pkg/fslock"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/core"
 )
@@ -27,7 +27,7 @@ func (s *FileStore) lockTargets(plan core.Plan, recovery ...bool) (func(bool), e
 		return nil, err
 	}
 	info, err := os.Lstat(s.Dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.IsDir() || !fslock.IsPrivate(info) {
 		return nil, errors.New("plan execution: store directory must be private")
 	}
 	dir := filepath.Join(s.Dir, "targets")
@@ -35,7 +35,7 @@ func (s *FileStore) lockTargets(plan core.Plan, recovery ...bool) (func(bool), e
 		return nil, err
 	}
 	info, err = os.Lstat(dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.IsDir() || !fslock.IsPrivate(info) {
 		return nil, errors.New("plan execution: target directory must be private")
 	}
 	// Persist the target directory itself before any ownership can authorize work.
@@ -67,18 +67,18 @@ func (s *FileStore) lockTargets(plan core.Plan, recovery ...bool) (func(bool), e
 		}
 	}
 	for _, name := range names {
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR|fslock.NoFollow, 0600)
 		if err != nil {
 			closeFiles()
 			return nil, err
 		}
 		files = append(files, f)
 		info, err := f.Stat()
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		if err != nil || !info.Mode().IsRegular() || !fslock.IsPrivate(info) {
 			closeFiles()
 			return nil, errors.New("invalid target ownership file")
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err := fslock.TryLock(f); err != nil {
 			closeFiles()
 			return nil, ErrTargetBusy
 		}
