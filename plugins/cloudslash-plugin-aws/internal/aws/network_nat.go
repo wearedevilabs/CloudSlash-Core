@@ -15,10 +15,15 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 )
 
+// MetricsClient is the part of the CloudWatch API used for idle detection.
+type MetricsClient interface {
+	GetMetricData(ctx context.Context, params *cloudwatch.GetMetricDataInput, optFns ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error)
+}
+
 // NATScanner scans NAT Gateways.
 type NATScanner struct {
 	Client   *ec2.Client
-	CWClient *cloudwatch.Client
+	CWClient MetricsClient
 	Graph    *Collector
 	Region   string
 }

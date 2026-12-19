@@ -18,7 +18,7 @@ import (
 // ALBScanner scans Application Load Balancers.
 type ALBScanner struct {
 	Client    *elasticloadbalancingv2.Client
-	CWClient  *cloudwatch.Client
+	CWClient  MetricsClient
 	WAFClient *wafv2.Client
 	Graph     *Collector
 	Region    string
