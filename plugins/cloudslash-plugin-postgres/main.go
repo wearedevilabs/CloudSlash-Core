@@ -34,7 +34,7 @@ func (p *PostgresProvider) GetMetadata(ctx context.Context, req *pb.GetMetadataR
 		Capabilities: []*pb.Capability{
 			{Name: "discovery", Version: "1.0.0", Available: true},
 			{Name: "remediation", Version: "1.0.0", Available: true},
-			{Name: "quarantine", Version: "1.0.0", Available: true},
+			{Name: "quarantine", Version: "1.0.0", Available: false},
 		},
 	}, nil
 }
@@ -123,29 +123,15 @@ func (p *PostgresProvider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServ
 	return stream.Send(batch)
 }
 
+// CheckReversibility reports that no action on a Postgres resource is proven reversible here.
+// Reversible mutations go through Remediate, which records its own rollback snapshot.
 func (p *PostgresProvider) CheckReversibility(ctx context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
-	}
-	return &pb.ReversibilityProof{
-		Safe:   true,
-		Reason: "Verified safe: DDL and pg_dump snapshot capsule recorded for 1-key instant rollback",
-	}, nil
+	return &pb.ReversibilityProof{Safe: false, Reason: "Postgres plugin does not implement quarantine; reversibility is established per action by Remediate snapshots"}, nil
 }
 
+// ApplyQuarantine is not supported: this plugin does not implement a hold state.
 func (p *PostgresProvider) ApplyQuarantine(ctx context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.QuarantineResponse{Success: false}, errors.New("missing CRN")
-	}
-	return &pb.QuarantineResponse{
-		Success: true,
-		Manifest: map[string]string{
-			"crn":           req.Crn,
-			"quarantined":   "true",
-			"quarantine_at": "2026-11-03T08:16:00Z",
-			"revert_cmd":    "ALTER DATABASE analytics_temp_staging SET default_transaction_read_only = off;",
-		},
-	}, nil
+	return &pb.QuarantineResponse{Success: false}, errors.New("Postgres plugin does not implement quarantine")
 }
 
 func main() {

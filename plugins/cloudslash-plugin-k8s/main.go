@@ -6,9 +6,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/hashicorp/go-plugin"
 
@@ -39,7 +39,7 @@ func (p *K8sProvider) GetMetadata(ctx context.Context, req *pb.GetMetadataReques
 		Capabilities: []*pb.Capability{
 			{Name: "discovery", Version: "2.0.0", Available: true},
 			{Name: "remediation", Version: "2.0.0", Available: true},
-			{Name: "quarantine", Version: "2.0.0", Available: true},
+			{Name: "quarantine", Version: "2.0.0", Available: false},
 			{Name: "topology", Version: "2.0.0", Available: true},
 			{Name: "blast_radius", Version: "2.0.0", Available: true},
 		},
@@ -124,33 +124,15 @@ func (p *K8sProvider) Scan(_ *pb.ScanRequest, stream pb.Provider_ScanServer) err
 	return nil
 }
 
-// CheckReversibility evaluates whether a Kubernetes workload can be scaled down or PVC retained safely.
+// CheckReversibility reports that no action on a Kubernetes resource is proven reversible here.
+// Reversible mutations go through Remediate, which records its own rollback snapshot.
 func (p *K8sProvider) CheckReversibility(ctx context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
-	}
-	return &pb.ReversibilityProof{
-		Safe:   true,
-		Reason: "Kubernetes S.A.U. Reversibility verified: replica count recorded in annotation and reclaim policy locked",
-	}, nil
+	return &pb.ReversibilityProof{Safe: false, Reason: "Kubernetes plugin does not implement quarantine; reversibility is established per action by Remediate snapshots"}, nil
 }
 
-// ApplyQuarantine scales workload to 0 or isolates unattached PVC/Service with rollback annotations.
+// ApplyQuarantine is not supported: this plugin does not implement a hold state.
 func (p *K8sProvider) ApplyQuarantine(ctx context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
-	}
-	return &pb.QuarantineResponse{
-		Success: true,
-		Manifest: map[string]string{
-			"crn":                req.Crn,
-			"quarantined":        "true",
-			"quarantine_hold":    "14d",
-			"quarantine_applied": time.Now().UTC().Format(time.RFC3339),
-			"isolation_strategy": "k8s_replica_zero_and_retain_pvc",
-			"revert_action":      "cloudslash rollback " + req.Crn,
-		},
-	}, nil
+	return &pb.QuarantineResponse{Success: false}, errors.New("Kubernetes plugin does not implement quarantine")
 }
 
 // RenderDetail returns a ViewModel and available Actions for a K8s resource.

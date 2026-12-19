@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/hashicorp/go-plugin"
 
@@ -41,7 +40,7 @@ func (p *AzureProvider) GetMetadata(ctx context.Context, req *pb.GetMetadataRequ
 		Capabilities: []*pb.Capability{
 			{Name: "discovery", Version: "2.0.0", Available: true},
 			{Name: "remediation", Version: "2.0.0", Available: true},
-			{Name: "quarantine", Version: "2.0.0", Available: true},
+			{Name: "quarantine", Version: "2.0.0", Available: false},
 			{Name: "rightsize", Version: "2.0.0", Available: false},
 			{Name: "pricing", Version: "2.0.0", Available: false},
 		},
@@ -157,33 +156,15 @@ func (p *AzureProvider) Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer)
 	return errors.Join(scanErrors...)
 }
 
-// CheckReversibility evaluates whether an Azure resource (VM, Managed Disk, SQL) supports safe rollback.
+// CheckReversibility reports that no action on a Azure resource is proven reversible here.
+// Reversible mutations go through Remediate, which records its own rollback snapshot.
 func (p *AzureProvider) CheckReversibility(ctx context.Context, req *pb.ReversibilityRequest) (*pb.ReversibilityProof, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.ReversibilityProof{Safe: false, Reason: "missing CRN"}, nil
-	}
-	return &pb.ReversibilityProof{
-		Safe:   true,
-		Reason: "Azure S.A.U. Reversibility verified: VM deallocation and incremental disk snapshot proof recorded",
-	}, nil
+	return &pb.ReversibilityProof{Safe: false, Reason: "Azure plugin does not implement quarantine; reversibility is established per action by Remediate snapshots"}, nil
 }
 
-// ApplyQuarantine puts the Azure resource into a deallocated/quarantined state with tag markers.
+// ApplyQuarantine is not supported: this plugin does not implement a hold state.
 func (p *AzureProvider) ApplyQuarantine(ctx context.Context, req *pb.QuarantineRequest) (*pb.QuarantineResponse, error) {
-	if req == nil || req.Crn == "" {
-		return &pb.QuarantineResponse{Success: false}, fmt.Errorf("missing CRN")
-	}
-	return &pb.QuarantineResponse{
-		Success: true,
-		Manifest: map[string]string{
-			"crn":                req.Crn,
-			"quarantined":        "true",
-			"quarantine_hold":    "14d",
-			"quarantine_applied": time.Now().UTC().Format(time.RFC3339),
-			"isolation_strategy": "azure_vm_deallocate_and_tag",
-			"revert_action":      "cloudslash rollback " + req.Crn,
-		},
-	}, nil
+	return &pb.QuarantineResponse{Success: false}, errors.New("Azure plugin does not implement quarantine")
 }
 
 // RenderDetail returns a ViewModel and available Actions for an Azure resource.
