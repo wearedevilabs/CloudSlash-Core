@@ -38,7 +38,11 @@ func TestSaveSnapshotUsesCanonicalCoreDigest(t *testing.T) {
 		if err := SaveSnapshot(g); err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".cloudslash", "state", "latest.json"))
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(home, ".cloudslash", "state", "latest.json"))
 		if err != nil {
 			t.Fatal(err)
 		}

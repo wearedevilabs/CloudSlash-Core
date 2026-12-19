@@ -84,6 +84,8 @@ func GetBlame(ctx context.Context, filePath string, startLine, endLine int) (*Bl
 		relPath = filepath.Base(filePath)
 	}
 
+	// go-git addresses tree entries with forward slashes on every platform.
+	relPath = filepath.ToSlash(relPath)
 	blameResult, err := git.Blame(commit, relPath)
 	if err != nil {
 		return nil, fmt.Errorf("git blame failed for %s: %w", relPath, err)
