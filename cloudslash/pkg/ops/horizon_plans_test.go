@@ -15,6 +15,7 @@ import (
 
 func TestListHorizonPlans_NoSession(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	res, err := ListHorizonPlans(context.Background(), "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -27,6 +28,7 @@ func TestListHorizonPlans_NoSession(t *testing.T) {
 func TestListHorizonPlans_Success(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if err := saveTestToken(t, home); err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +59,7 @@ func TestListHorizonPlans_Success(t *testing.T) {
 func TestSyncBridgesCanonicalSnapshotToScansImport(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	if err := saveTestToken(t, home); err != nil {
 		t.Fatal(err)
 	}

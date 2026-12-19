@@ -16,6 +16,7 @@ import (
 func TestLogAction_WritesAuditEntry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	LogAction("remediate", "crn:devi:aws:us-east-1:ec2:instance:123456789:i-1", "ec2_instance", 123.45, "idle")
 
@@ -41,6 +42,7 @@ func TestLogAction_WritesAuditEntry(t *testing.T) {
 func TestLogAction_AppendsToExistingLog(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	LogAction("scan", "crn:devi:aws:us-east-1:ec2:instance:123456789:i-1", "ec2_instance", 10, "first")
 	LogAction("remediate", "crn:devi:aws:us-east-1:ec2:instance:123456789:i-2", "ec2_instance", 20, "second")

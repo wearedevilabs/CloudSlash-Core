@@ -12,6 +12,7 @@ import (
 
 func TestSaveSnapshotUsesCanonicalCoreDigest(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	g := graph.NewGraph()
 	defer g.CloseAndWait()
 	a := crn.New("source-a", "scope", "compute", "instance", "", "a")
