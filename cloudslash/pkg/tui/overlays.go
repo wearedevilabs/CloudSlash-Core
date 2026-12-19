@@ -45,9 +45,14 @@ func (d Dashboard) renderSAUModal() string {
 		if d.selected != nil {
 			target = theme.TruncateCRN(d.selected.ID, max(12, innerW-10))
 		}
+		owner := "unknown"
+		if d.selected != nil {
+			owner = pluginOwnerLabel(d.selected)
+		}
 		lines := []string{
 			th.Style(th.BgElevated).Foreground(th.AccentPrimary).Bold(true).Width(innerW).Render("CHOOSE REMEDIATION ACTION"),
 			th.Style(th.BgElevated).Foreground(th.TextSecondary).Width(innerW).Render("Target: " + target),
+			th.Style(th.BgElevated).Foreground(th.TextSecondary).Width(innerW).Render("Plugin: " + owner + " runs this action"),
 			rule,
 			th.Style(th.BgElevated).Foreground(th.TextPrimary).Width(innerW).Render("  [1] STOP    Stop / scale down resource"),
 			th.Style(th.BgElevated).Foreground(th.TextPrimary).Width(innerW).Render("  [2] START   Start / restore resource"),
@@ -178,6 +183,7 @@ func (d Dashboard) renderHelpModal() string {
 		{": / Ctrl+P", "Command Palette"},
 		{"/", "Live resource filter"},
 		{"s", "Cycle sort order"},
+		{"Shift+P", "Focus one plugin / all"},
 		{"r", "Rescan infrastructure"},
 		{"Esc", "Step back / close overlay"},
 		{"q / Ctrl+C", "Quit CloudSlash"},

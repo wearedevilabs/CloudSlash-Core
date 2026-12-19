@@ -137,6 +137,9 @@ func (d Dashboard) renderTopChrome() string {
 		pillText = g.Offline + " LOCAL · OFFLINE"
 		pillFg = th.TextSecondary
 	}
+	if chip := d.pluginStatusChip(); chip != "" && d.w >= 100 {
+		pillText = chip + "  " + pillText
+	}
 	pill := th.Style(th.BgSurface).Foreground(pillFg).Bold(true).Render(pillText)
 
 	left := th.Style(th.BgSurface).Render("  ") + brand + th.Style(th.BgSurface).Render("   ") +
@@ -239,6 +242,21 @@ func (d Dashboard) activeFocusLabel() string {
 }
 
 func (d Dashboard) modeKeycaps() [][2]string {
+	caps := d.baseKeycaps()
+	switch d.mode {
+	case ModeOverview, ModeResources, ModeWaste, ModeCarbon, ModeTopology:
+		if len(d.pluginNames()) > 1 && len(caps) > 1 {
+			label := "Plugin"
+			if d.pluginFilter != "" {
+				label = "Plugin: " + d.pluginFilter
+			}
+			caps = append(append([][2]string{}, caps[:len(caps)-1]...), [2]string{"P", label}, caps[len(caps)-1])
+		}
+	}
+	return caps
+}
+
+func (d Dashboard) baseKeycaps() [][2]string {
 	switch d.mode {
 	case ModeOverview:
 		return [][2]string{{"j/k", "Move"}, {"Space", "Fold"}, {"Enter", "Inspect"}, {"w", "Waste"}, {"c", "Carbon"}, {":", "Palette"}, {"?", "Help"}}

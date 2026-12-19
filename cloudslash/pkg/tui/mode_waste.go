@@ -306,6 +306,11 @@ func (d Dashboard) renderMode3(h int) string {
 			} else if n.shortID() != "" && n.shortID() != resLabel {
 				resLabel = fmt.Sprintf("%s (%s)", resLabel, n.shortID())
 			}
+			// On narrow terminals the PROVIDER column is hidden; keep the owner
+			// visible as a prefix when more than one plugin has results.
+			if !showProv && len(d.pluginNames()) > 1 {
+				resLabel = pluginOwnerLabel(n) + " " + resLabel
+			}
 
 			reason := nonEmptyOr(n.Engine, "s.a.u.")
 			if r := nodeFindingReason(n); r != "" {

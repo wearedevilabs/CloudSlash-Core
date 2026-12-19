@@ -23,9 +23,10 @@ type carbonNode struct {
 }
 
 func (d Dashboard) carbonNodes() []carbonNode {
-	cNodes := make([]carbonNode, 0, len(d.display))
-	for i := range d.display {
-		n := &d.display[i]
+	scoped := d.scopedDisplay()
+	cNodes := make([]carbonNode, 0, len(scoped))
+	for i := range scoped {
+		n := &scoped[i]
 		kWh, kg, grid := estimateNodeCarbon(n)
 		rating := "A"
 		if grid > 400 {

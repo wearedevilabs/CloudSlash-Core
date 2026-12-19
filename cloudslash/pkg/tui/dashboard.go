@@ -516,6 +516,8 @@ type Dashboard struct {
 	unseenTabs        map[int]bool
 	wasteGroupMode    int    // 0=Flat, 1=Provider, 2=Action
 	wasteActionFilter string // "" | DELETE | SHRINK | RECLAIM | BLOCK
+	pluginFilter      string // "" (all) or one lower-case plugin name
+	failedPlugins     []graph.ScopeError
 	ledgerSection     int    // 0=[A] Local Staged | 1=[B] Horizon Handoffs | 2=[C] Audit Ledger | 3=[D] Rollback Capsules
 	sauCapsules       []capsule.Capsule
 	capsuleCursor     int
@@ -608,6 +610,12 @@ func (d *Dashboard) loadGraph(g *graph.Graph) {
 	d.edges = nil
 	d.localPlan = nil
 	d.plan = ""
+	d.failedPlugins = nil
+	if g != nil {
+		g.Mu.RLock()
+		d.failedPlugins = append(d.failedPlugins, g.Metadata.FailedScopes...)
+		g.Mu.RUnlock()
+	}
 
 	if g == nil {
 		d.parseNodes(nil)
@@ -1410,6 +1418,12 @@ func (d Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+		// Shift+P cycles which plugin's results are shown (all, then each plugin).
+		if k == "P" && d.mode != ModePlugins && d.mode != ModeLedger {
+			cmds = append(cmds, d.setStatus(d.cyclePluginFilter()))
+			return d, tea.Batch(cmds...)
+		}
+
 		// Global keys (case-insensitive for all single-letter commands)
 		if len(k) == 1 && k[0] >= 'A' && k[0] <= 'Z' {
 			k = strings.ToLower(k)
@@ -1883,6 +1897,9 @@ func (d *Dashboard) buildTree() {
 	// Group nodes by Provider → Service (normalize to uppercase for display)
 	providerMap := make(map[string]map[string][]NodeRow)
 	for _, n := range d.buf {
+		if !d.inPluginScope(&n) {
+			continue
+		}
 		prov := strings.ToUpper(n.Prov)
 		if prov == "" {
 			prov = "UNKNOWN"
