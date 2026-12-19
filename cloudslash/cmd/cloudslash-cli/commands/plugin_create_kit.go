@@ -321,7 +321,15 @@ import (
 	"testing"
 
 	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/plugintest"
 )
+
+// Test{{.StructName}}Conformance runs the SDK conformance kit: honest metadata,
+// no fake mutation success and a well-formed preflight. Turn on RunScan once
+// Scan talks to a real API you can reach in tests.
+func Test{{.StructName}}Conformance(t *testing.T) {
+	plugintest.Run(t, &{{.StructName}}Provider{}, plugintest.Options{})
+}
 
 func Test{{.StructName}}HandshakeAndMetadata(t *testing.T) {
 	p := &{{.StructName}}Provider{}
