@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DrSkyle/cloudslash/v2/pkg/fslock"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
 )
@@ -47,7 +47,7 @@ func lockProject(dir string) (*os.Root, func(), error) {
 		root.Close()
 		return nil, nil, err
 	}
-	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = fslock.TryLock(file); err != nil {
 		file.Close()
 		root.Close()
 		return nil, nil, fmt.Errorf("project is being edited; retry after the other operation finishes")

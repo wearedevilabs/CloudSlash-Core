@@ -10,12 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DrSkyle/cloudslash/v2/pkg/fslock"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 )
 
 var ErrAlreadyStarted = errors.New("plan execution: a local session already exists; inspect it before retrying")
@@ -47,7 +47,7 @@ func (s *FileStore) Begin(planDigest string) (*Journal, error) {
 		return nil, err
 	}
 	info, err := os.Lstat(s.Dir)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+	if err != nil || !info.IsDir() || !fslock.IsPrivate(info) {
 		return nil, errors.New("plan execution: journal directory must be private and not a symlink")
 	}
 	path := filepath.Join(s.Dir, strings.TrimPrefix(planDigest, "sha256:")+".jsonl")
@@ -58,7 +58,7 @@ func (s *FileStore) Begin(planDigest string) (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := fslock.TryLock(f); err != nil {
 		f.Close()
 		return nil, ErrTargetBusy
 	}
@@ -164,16 +164,16 @@ func (s *FileStore) resume(planDigest string) (*Journal, []Event, error) {
 		return nil, nil, ErrUnavailable
 	}
 	path := filepath.Join(s.Dir, strings.TrimPrefix(planDigest, "sha256:")+".jsonl")
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND|fslock.NoFollow, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	fail := func(err error) (*Journal, []Event, error) { f.Close(); return nil, nil, err }
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.Mode().IsRegular() || !fslock.IsPrivate(info) {
 		return fail(errors.New("invalid recovery journal file"))
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := fslock.TryLock(f); err != nil {
 		return fail(ErrTargetBusy)
 	}
 	events, err := readEvents(f, planDigest)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"github.com/DrSkyle/cloudslash/v2/pkg/fslock"
 	"io"
 	"os"
 
@@ -23,7 +24,7 @@ func ReadSigningKey(path string) (ed25519.PrivateKey, error) {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 16384 {
+	if err != nil || !info.Mode().IsRegular() || !fslock.IsPrivate(info) || info.Size() > 16384 {
 		return nil, errors.New("signing key must be a private regular file (mode 0600 or stricter), at most 16 KiB")
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, 16385))
