@@ -128,6 +128,10 @@ func runPolicyEngine(ctx context.Context, rulesFile string, g *graph.Graph) erro
 				}
 			}
 			v.Node.Properties["policy_violations"] = ruleIDs
+			// The report grades a finding by its most severe matching rule, so a
+			// rule that says "critical" is not reported as "info" because the
+			// resource's own risk score happens to be low.
+			v.Node.Properties["policy_severity"] = mostSevere(v.Matches)
 			v.Node.Properties["policy_message"] = v.Matches[0].Message
 
 			if blocked {
@@ -158,4 +162,27 @@ func runPolicyEngine(ctx context.Context, rulesFile string, g *graph.Graph) erro
 
 	slog.Info("Policy Scan Complete", "violations", len(pendingUpdates), "rules", len(rules))
 	return nil
+}
+
+// mostSevere returns the highest severity declared by the matching rules.
+func mostSevere(rules []policy.DynamicRule) string {
+	best := ""
+	for _, r := range rules {
+		if severityRank(r.Severity) > severityRank(best) {
+			best = strings.ToLower(strings.TrimSpace(r.Severity))
+		}
+	}
+	return best
+}
+
+func severityRank(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return 3
+	case "warning":
+		return 2
+	case "info":
+		return 1
+	}
+	return 0
 }

@@ -96,7 +96,7 @@ func BuildReport(g *graph.Graph, region, failOn string) *Report {
 			ResourceType:    n.TypeStr(),
 			Region:          regionFor(n, region),
 			Category:        category,
-			Severity:        severityFor(n.RiskScore),
+			Severity:        findingSeverity(n),
 			Message:         msg,
 			SuggestedAction: suggested,
 			Cost:            n.Cost,
@@ -130,6 +130,28 @@ func regionFor(n *graph.Node, fallback string) string {
 		return n.CRN.Region
 	}
 	return fallback
+}
+
+// findingSeverity is the higher of the severity implied by the node's risk score
+// and the severity declared by the policy rules that matched it.
+func findingSeverity(n *graph.Node) FindingSeverity {
+	sev := severityFor(n.RiskScore)
+	if declared, _ := n.Properties["policy_severity"].(string); severityRankOf(FindingSeverity(declared)) > severityRankOf(sev) {
+		return FindingSeverity(declared)
+	}
+	return sev
+}
+
+func severityRankOf(s FindingSeverity) int {
+	switch s {
+	case SeverityCritical:
+		return 3
+	case SeverityWarning:
+		return 2
+	case SeverityInfo:
+		return 1
+	}
+	return 0
 }
 
 func severityFor(riskScore int) FindingSeverity {

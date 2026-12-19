@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - **Synthetic demo and mock modes**: removed the fake-data generator, `--mock`, `cs tui --demo`, `cs policy test --demo`, `cs mcp --demo` and the TUI demo sandbox. Every finding now comes from a real scan.
 
+### Fixed
+- Findings are now graded by the severity their policy rule declares. They were graded only by the resource's risk score, so a `severity: critical` rule printed as `info` and `--fail-on=critical` never failed on it.
+
 ### Added
 - **Plugin detail panes and action menus in the TUI**: selecting a resource starts the plugin that owns it and shows that plugin's own pane and its declared actions (previously nothing registered a renderer, so the pane always said no renderer). The action menu lists the plugin's actions instead of a fixed Stop/Start/Delete. `RenderDetailRequest` gains a `properties` map so a plugin can build its pane from scan data without calling the cloud.
 - Read-only form fields in plugin panes now show their label and value (they were rendered as `<readonly>`).
