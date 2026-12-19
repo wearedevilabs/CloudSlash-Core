@@ -67,10 +67,10 @@ func (s *NATScanner) ScanNATGateways(ctx context.Context) error {
 			s.Graph.AddNode(natCRN, props)
 
 			// Check traffic volume.
-			go s.checkTraffic(ctx, id, props)
+			s.Graph.Go(ctx, "checkTraffic", func(ctx context.Context) { s.checkTraffic(ctx, id, props) })
 
 			// Check for active clients in associated subnets.
-			go s.checkEmptyRoom(ctx, id, vpcId)
+			s.Graph.Go(ctx, "checkEmptyRoom", func(ctx context.Context) { s.checkEmptyRoom(ctx, id, vpcId) })
 		}
 	}
 	return nil
@@ -125,7 +125,7 @@ func (s *NATScanner) checkTraffic(ctx context.Context, id string, props map[stri
 		}
 	}
 
-	node.Properties["SumConnections7d"] = totalConns
+	s.Graph.SetProperty(node.CRN, "SumConnections7d", totalConns)
 }
 
 // checkEmptyRoom checks for active clients in subnets.
@@ -159,7 +159,7 @@ func (s *NATScanner) checkEmptyRoom(ctx context.Context, natId string, vpcId str
 	// Store RouteTables.
 	node := s.Graph.GetNode(toCRN(s.Region, "current", "ec2", "natgateway", natId))
 	if node != nil {
-		node.Properties["RouteTables"] = rtbIds
+		s.Graph.SetProperty(node.CRN, "RouteTables", rtbIds)
 	}
 
 	if len(subnets) == 0 {
@@ -227,13 +227,13 @@ func (s *NATScanner) checkEmptyRoom(ctx context.Context, natId string, vpcId str
 
 	nodeRedecl := s.Graph.GetNode(toCRN(s.Region, "current", "ec2", "natgateway", natId))
 	if nodeRedecl != nil {
-		nodeRedecl.Properties["ActiveUserENIs"] = activeENICount
-		nodeRedecl.Properties["EmptySubnets"] = emptySubnetIds
+		s.Graph.SetProperty(nodeRedecl.CRN, "ActiveUserENIs", activeENICount)
+		s.Graph.SetProperty(nodeRedecl.CRN, "EmptySubnets", emptySubnetIds)
 	}
 }
 func (s *NATScanner) updateActiveCount(natId string, count int) {
 	node := s.Graph.GetNode(toCRN(s.Region, "current", "ec2", "natgateway", natId))
 	if node != nil {
-		node.Properties["ActiveUserENIs"] = count
+		s.Graph.SetProperty(node.CRN, "ActiveUserENIs", count)
 	}
 }

@@ -60,7 +60,7 @@ func (s *EIPScanner) ScanAddresses(ctx context.Context) error {
 		s.Graph.AddNode(eipCRN, props)
 
 		// Check for DNS records pointing to this IP.
-		go s.checkDNS(ctx, id, ip)
+		s.Graph.Go(ctx, "checkDNS", func(ctx context.Context) { s.checkDNS(ctx, id, ip) })
 	}
 	return nil
 }
@@ -121,9 +121,9 @@ func (s *EIPScanner) checkDNS(ctx context.Context, id, ip string) {
 
 	node := s.Graph.GetNode(toCRN(s.Region, "current", "ec2", "eip", id))
 	if node != nil {
-		node.Properties["FoundInDNS"] = foundInDNS
+		s.Graph.SetProperty(node.CRN, "FoundInDNS", foundInDNS)
 		if foundInDNS {
-			node.Properties["DNSZone"] = badZone
+			s.Graph.SetProperty(node.CRN, "DNSZone", badZone)
 		}
 	}
 }

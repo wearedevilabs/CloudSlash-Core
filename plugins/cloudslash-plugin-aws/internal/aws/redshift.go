@@ -61,7 +61,7 @@ func (s *RedshiftScanner) ScanClusters(ctx context.Context) error {
 			s.Graph.AddNode(clusterCRN, props)
 
 			// Add metrics.
-			go s.enrichClusterMetrics(ctx, id, clusterCRN, props)
+			s.Graph.Go(ctx, "enrichClusterMetrics", func(ctx context.Context) { s.enrichClusterMetrics(ctx, id, clusterCRN, props) })
 
 			// TODO: Check RI.
 			// Assume On-Demand.
@@ -136,6 +136,6 @@ func (s *RedshiftScanner) enrichClusterMetrics(ctx context.Context, clusterID st
 		}
 	}
 
-	node.Properties["SumQueries24h"] = totalQueries
-	node.Properties["MaxConnections24h"] = maxConns
+	s.Graph.SetProperty(node.CRN, "SumQueries24h", totalQueries)
+	s.Graph.SetProperty(node.CRN, "MaxConnections24h", maxConns)
 }

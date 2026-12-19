@@ -64,13 +64,13 @@ func (s *ALBScanner) ScanALBs(ctx context.Context) error {
 			s.Graph.AddNode(albCRN, props)
 
 			// Check traffic metrics.
-			go s.checkRequests(ctx, arn, albCRN, props)
+			s.Graph.Go(ctx, "checkRequests", func(ctx context.Context) { s.checkRequests(ctx, arn, albCRN, props) })
 
 			// Analyze listener configurations.
-			go s.checkListeners(ctx, arn, albCRN)
+			s.Graph.Go(ctx, "checkListeners", func(ctx context.Context) { s.checkListeners(ctx, arn, albCRN) })
 
 			// Verify WAF association.
-			go s.checkWAF(ctx, arn, albCRN)
+			s.Graph.Go(ctx, "checkWAF", func(ctx context.Context) { s.checkWAF(ctx, arn, albCRN) })
 		}
 	}
 	return nil
@@ -135,7 +135,7 @@ func (s *ALBScanner) checkRequests(ctx context.Context, arn string, albCRN strin
 		}
 	}
 
-	node.Properties["SumRequests7d"] = sumReqs
+	s.Graph.SetProperty(node.CRN, "SumRequests7d", sumReqs)
 }
 
 // checkListeners checks for redirection-only status.
@@ -168,7 +168,7 @@ func (s *ALBScanner) checkListeners(ctx context.Context, arn string, albCRN stri
 
 	node := s.Graph.GetNode(albCRN)
 	if node != nil {
-		node.Properties["IsRedirectOnly"] = allRedirects
+		s.Graph.SetProperty(node.CRN, "IsRedirectOnly", allRedirects)
 	}
 }
 
@@ -190,7 +190,7 @@ func (s *ALBScanner) checkWAF(ctx context.Context, arn string, albCRN string) {
 
 	node := s.Graph.GetNode(albCRN)
 	if node != nil {
-		node.Properties["HasWAF"] = hasWAF
-		node.Properties["WAFCostEst"] = wafCost
+		s.Graph.SetProperty(node.CRN, "HasWAF", hasWAF)
+		s.Graph.SetProperty(node.CRN, "WAFCostEst", wafCost)
 	}
 }

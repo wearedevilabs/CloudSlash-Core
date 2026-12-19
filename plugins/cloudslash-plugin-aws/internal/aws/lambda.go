@@ -56,10 +56,10 @@ func (s *LambdaScanner) ScanFunctions(ctx context.Context) error {
 			s.Graph.AddNode(lambdaCRN, props)
 
 			// Analyze execution metrics to detect potential staleness (code rot).
-			go s.checkCodeRot(ctx, name, props)
+			s.Graph.Go(ctx, "checkCodeRot", func(ctx context.Context) { s.checkCodeRot(ctx, name, props) })
 
 			// Catalog function versions and aliases.
-			go s.scanVersionsAndAliases(ctx, name, arn)
+			s.Graph.Go(ctx, "scanVersionsAndAliases", func(ctx context.Context) { s.scanVersionsAndAliases(ctx, name, arn) })
 		}
 	}
 	return nil
@@ -108,7 +108,7 @@ func (s *LambdaScanner) checkCodeRot(ctx context.Context, funcName string, props
 		}
 	}
 
-	node.Properties["SumInvocations90d"] = totalInvocations
+	s.Graph.SetProperty(node.CRN, "SumInvocations90d", totalInvocations)
 }
 
 // scanVersionsAndAliases maps versions and aliases.
@@ -149,9 +149,9 @@ func (s *LambdaScanner) scanVersionsAndAliases(ctx context.Context, funcName str
 
 	node := s.Graph.GetNode(toCRN(s.Region, "current", "lambda", "function", funcName))
 	if node != nil {
-		node.Properties["AllVersions"] = versions
-		node.Properties["AliasVersions"] = aliases // map[string]bool
-		node.Properties["TotalCodeSizeBytes"] = totalSize
-		node.Properties["VersionCount"] = len(versions)
+		s.Graph.SetProperty(node.CRN, "AllVersions", versions)
+		s.Graph.SetProperty(node.CRN, "AliasVersions", aliases) // map[string]bool
+		s.Graph.SetProperty(node.CRN, "TotalCodeSizeBytes", totalSize)
+		s.Graph.SetProperty(node.CRN, "VersionCount", len(versions))
 	}
 }
