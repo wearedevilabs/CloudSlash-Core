@@ -87,7 +87,7 @@ func TestPluginKitStarterGeneratesValidGoTestsAndAgentsGuide(t *testing.T) {
 	}
 	agentsBytes, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
 	if !strings.Contains(string(agentsBytes), "crn:devi:omg:") || !strings.Contains(string(agentsBytes), "ProjectedSavingsUsd") {
-		t.Fatalf("AGENTS.md missing CRN / SDK v1.0.0 guidance")
+		t.Fatalf("AGENTS.md missing CRN / SDK guidance")
 	}
 }
 

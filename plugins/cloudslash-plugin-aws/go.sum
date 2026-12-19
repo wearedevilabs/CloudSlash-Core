@@ -1,3 +1,5 @@
+github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1 h1:3H/2vYZj5bOfWbY+zmydNHkkqou9q5UuqOzRWbDL/1k=
+github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1/go.mod h1:d4U8npP4txp71js87/WHZQ1AdrL0eHTUN+PG2qefcDM=
 github.com/aws/aws-sdk-go-v2 v1.46.0 h1:1kt7m/EKcEHt5mlyyxx9cSlMddRPIKbjb6DIQsu4HPk=
 github.com/aws/aws-sdk-go-v2 v1.46.0/go.mod h1:bttEH6JqnUL8LepvDVfdrds/fZ5bCIxzpe3abyUrhDU=
 github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.13 h1:p1BBrg/Hhp6uK7zpejeI8QFXHJeC/mynzi04Sl03k9g=

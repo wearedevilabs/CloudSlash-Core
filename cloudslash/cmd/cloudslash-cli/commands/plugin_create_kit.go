@@ -370,7 +370,7 @@ cs plugin publish --version=v0.1.0    # 5. Cross-compile all 4 OS/arch targets &
 
 ## How CloudSlash Core Calls Your Plugin
 
-CloudSlash Core is **100% SDK-free**. It spawns this binary as an isolated child process over local gRPC using HashiCorp ` + "`go-plugin`" + ` (the same protocol as Terraform providers), pinned to ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.0.0`" + ` (Apache-2.0 — zero AGPL obligations on your plugin).
+CloudSlash Core is **100% SDK-free**. It spawns this binary as an isolated child process over local gRPC using HashiCorp ` + "`go-plugin`" + ` (the same protocol as Terraform providers), pinned to ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1`" + ` (Apache-2.0 — zero AGPL obligations on your plugin).
 
 ### 1. Canonical CRN Format (Required)
 
@@ -384,7 +384,7 @@ Examples:
 - ` + "`crn:devi:{{.NameLower}}:us-east-1:compute:instance:prod:srv-01`" + `
 - ` + "`crn:devi:{{.NameLower}}:global:storage:bucket:acct-1:archive-logs`" + `
 
-### 2. SDK v1.0.0 Proto Contracts (` + "`pb`" + ` = ` + "`github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto`" + `)
+### 2. SDK v1.1.0-beta.1 Proto Contracts (` + "`pb`" + ` = ` + "`github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto`" + `)
 
 Stream batches in ` + "`Scan(req *pb.ScanRequest, stream pb.Provider_ScanServer) error`" + ` via ` + "`stream.Send(&pb.ScanResponse{...})`" + `:
 
