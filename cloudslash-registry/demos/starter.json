@@ -1,0 +1,120 @@
+{
+  "name": "starter",
+  "account": "Acme Robotics (demo) \u00b7 123456789012",
+  "resources_scanned": 187,
+  "findings": [
+    {
+      "kind": "NAT gateway",
+      "id": "nat-0a91c3e7d2",
+      "region": "us-east-1",
+      "reason": "0 connections in 7 days (staging VPC)",
+      "monthly_cost": 32.85,
+      "blast_radius": [],
+      "undo": "recreate from recorded subnet + Elastic IP",
+      "reversible": true
+    },
+    {
+      "kind": "NAT gateway",
+      "id": "nat-04be77f1a8",
+      "region": "eu-west-1",
+      "reason": "0 connections in 7 days (abandoned eu pilot)",
+      "monthly_cost": 32.85,
+      "blast_radius": [],
+      "undo": "recreate from recorded subnet + Elastic IP",
+      "reversible": true
+    },
+    {
+      "kind": "EBS volume",
+      "id": "vol-0f3a1d9c55 (1 TiB gp2)",
+      "region": "us-east-1",
+      "reason": "Unattached for 212 days",
+      "monthly_cost": 102.4,
+      "blast_radius": [],
+      "undo": "safety snapshot taken first; restore volume from it",
+      "reversible": true
+    },
+    {
+      "kind": "Stopped EC2",
+      "id": "i-07c2e4b9a1 (m5.2xlarge)",
+      "region": "us-east-1",
+      "reason": "Stopped 94 days, still paying for 2x200 GiB gp3",
+      "monthly_cost": 32.0,
+      "blast_radius": [],
+      "undo": "start the instance again; volumes are untouched on stop",
+      "reversible": true
+    },
+    {
+      "kind": "EBS volume",
+      "id": "vol-02d8b6e341 (500 GiB gp3)",
+      "region": "us-west-2",
+      "reason": "Unattached for 141 days",
+      "monthly_cost": 40.0,
+      "blast_radius": [],
+      "undo": "safety snapshot taken first; restore volume from it",
+      "reversible": true
+    },
+    {
+      "kind": "EBS snapshots",
+      "id": "3 snapshots, 1.2 TiB total",
+      "region": "us-east-1",
+      "reason": "Older than 90 days, no AMI uses them",
+      "monthly_cost": 61.45,
+      "blast_radius": [],
+      "undo": "none: deleted snapshots cannot be recovered",
+      "reversible": false
+    },
+    {
+      "kind": "Load balancer",
+      "id": "legacy-api-alb",
+      "region": "us-east-1",
+      "reason": "0 requests in 7 days",
+      "monthly_cost": 16.43,
+      "blast_radius": [
+        "Route 53 alias api-old.acme.example",
+        "target group legacy-api (0 healthy targets)"
+      ],
+      "undo": "none: listeners and rules are not rebuilt",
+      "reversible": false
+    },
+    {
+      "kind": "Elastic IP",
+      "id": "eipalloc-0b77a1 (203.0.113.41)",
+      "region": "us-east-1",
+      "reason": "Allocated, not associated",
+      "monthly_cost": 3.65,
+      "blast_radius": [],
+      "undo": "none: the address returns to the AWS pool",
+      "reversible": false
+    },
+    {
+      "kind": "Elastic IP",
+      "id": "eipalloc-0c19f3 (203.0.113.77)",
+      "region": "us-west-2",
+      "reason": "Allocated, not associated",
+      "monthly_cost": 3.65,
+      "blast_radius": [],
+      "undo": "none: the address returns to the AWS pool",
+      "reversible": false
+    },
+    {
+      "kind": "Elastic IP",
+      "id": "eipalloc-0d52e8 (203.0.113.90)",
+      "region": "eu-west-1",
+      "reason": "Allocated, not associated",
+      "monthly_cost": 3.65,
+      "blast_radius": [],
+      "undo": "none: the address returns to the AWS pool",
+      "reversible": false
+    },
+    {
+      "kind": "Network interface",
+      "id": "eni-0e4417a3b9",
+      "region": "us-east-1",
+      "reason": "Detached, owned by no resource",
+      "monthly_cost": 0,
+      "blast_radius": [],
+      "undo": "recreate with same subnet, IP and security groups",
+      "reversible": true
+    }
+  ]
+}

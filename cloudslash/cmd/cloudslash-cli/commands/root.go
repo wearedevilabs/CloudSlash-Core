@@ -102,6 +102,7 @@ func init() {
 	rootCmd.AddCommand(InitCmd)
 	rootCmd.AddCommand(ConfigCmd)
 	rootCmd.AddCommand(TuiCmd)
+	rootCmd.AddCommand(DemoCmd)
 
 	rootCmd.AddCommand(ScanCmd)
 	rootCmd.AddCommand(PlanCmd)
