@@ -39,6 +39,7 @@ func Run(ctx context.Context, config map[string]string, stream pb.Provider_ScanS
 	eksScanner := aws.NewEKSScanner(client.Config, c, logger)
 	natScanner := aws.NewNATScanner(client.Config, c)
 	eipScanner := aws.NewEIPScanner(client.Config, c)
+	eniScanner := aws.NewENIScanner(client.Config, c)
 	albScanner := aws.NewALBScanner(client.Config, c)
 	vpcepScanner := aws.NewVpcEndpointScanner(client.Config, c)
 	ecsScanner := aws.NewECSScanner(client.Config, c, logger)
@@ -57,6 +58,7 @@ func Run(ctx context.Context, config map[string]string, stream pb.Provider_ScanS
 		{"EC2Images", ec2Scanner.ScanImages},
 		{"NATGateways", natScanner.ScanNATGateways},
 		{"ElasticIPs", eipScanner.ScanAddresses},
+		{"NetworkInterfaces", eniScanner.ScanInterfaces},
 		{"ALBs", albScanner.ScanALBs},
 		{"VpcEndpoints", vpcepScanner.ScanEndpoints},
 		{"S3Buckets", s3Scanner.ScanBuckets},
@@ -80,6 +82,7 @@ func Run(ctx context.Context, config map[string]string, stream pb.Provider_ScanS
 	// Attach provider-specific metrics as generic node properties so the core's
 	// CEL rules can evaluate them.
 	aws.Enrich(ctx, client.Config, c)
+	aws.FinalizeWaste(c)
 
 	// Stream nodes in batches of 50.
 	const batchSize = 50

@@ -242,8 +242,9 @@ func (s *EC2Scanner) ScanSnapshots(ctx context.Context, ownerID string) error {
 			props := map[string]interface{}{
 				"State":       string(snap.State),
 				"VolumeSize":  *snap.VolumeSize,
-				"Description": *snap.Description,
-				"VolumeId":    *snap.VolumeId, // Original volume
+				"Description": aws.ToString(snap.Description),
+				"VolumeId":    aws.ToString(snap.VolumeId), // Original volume
+				"AgeDays":     snapshotAgeDays(snap.StartTime),
 				"Tags":        parseTags(snap.Tags),
 				"Traits":      []string{"trait:storage", "trait:storage:block"}, // Snapshot is arguably block storage backup
 			}
@@ -306,4 +307,12 @@ func parseTags(tags []types.Tag) map[string]string {
 		}
 	}
 	return out
+}
+
+// snapshotAgeDays returns whole days since a snapshot started (0 when unknown).
+func snapshotAgeDays(start *time.Time) float64 {
+	if start == nil {
+		return 0
+	}
+	return float64(int(time.Since(*start).Hours() / 24))
 }
