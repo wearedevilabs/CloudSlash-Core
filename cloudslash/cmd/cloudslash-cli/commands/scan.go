@@ -89,8 +89,10 @@ func init() {
 	ScanCmd.Flags().BoolVar(&scanParallel, "parallel", false, "Enable parallel scanning across regions and providers")
 	ScanCmd.Flags().StringVar(&scanRegion, "region", "", "Comma-separated regions to scan (passed through to the provider plugin; empty = plugin default)")
 	ScanCmd.Flags().StringSliceVarP(&scanPlugins, "plugin", "p", nil, "Only run specific plugin(s), e.g. -p aws or -p aws,gcp (default: all active plugins)")
-	ScanCmd.Flags().StringVar(&scanProjectID, "project-id", os.Getenv("GOOGLE_CLOUD_PROJECT"), "GCP project ID (env: GOOGLE_CLOUD_PROJECT)")
-	ScanCmd.Flags().StringVar(&scanSubscriptionID, "subscription-id", os.Getenv("AZURE_SUBSCRIPTION_ID"), "Azure subscription ID (env: AZURE_SUBSCRIPTION_ID)")
+	ScanCmd.Flags().StringVar(&scanProjectID, "project-id", "", "Deprecated: use --set <plugin>.project_id=<value>")
+	ScanCmd.Flags().StringVar(&scanSubscriptionID, "subscription-id", "", "Deprecated: use --set <plugin>.subscription_id=<value>")
+	_ = ScanCmd.Flags().MarkDeprecated("project-id", "use --set <plugin>.project_id=<value>")
+	_ = ScanCmd.Flags().MarkDeprecated("subscription-id", "use --set <plugin>.subscription_id=<value>")
 }
 
 func runScan(cmd *cobra.Command, args []string) {
@@ -115,8 +117,6 @@ func runScan(cmd *cobra.Command, args []string) {
 	// Force headless mode and JSON logs here to prevent TUI escape sequences from corrupting CI output.
 	cfg := engine.Config{
 		Region:               scanRegion,
-		ProjectID:            scanProjectID,
-		SubscriptionID:       scanSubscriptionID,
 		TFStatePath:          config.TFStatePath,
 		RequiredTags:         config.RequiredTags,
 		SlackWebhook:         config.SlackWebhook,

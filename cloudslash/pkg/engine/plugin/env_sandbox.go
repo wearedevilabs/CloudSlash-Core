@@ -245,5 +245,12 @@ func isolatedPluginCmd(binaryPath, pluginName string) *exec.Cmd {
 	cmd := exec.Command(binaryPath)
 	auth := LoadAuthSpecForBinary(binaryPath)
 	cmd.Env = BuildIsolatedPluginEnv(pluginName, auth, os.Environ(), LoadPluginSecret)
+	// Settings the user passed with --set are exported under the variable names
+	// the plugin declared, so the plugin's provider SDK sees them as usual.
+	if pm, err := LoadManifest(filepath.Dir(binaryPath)); err == nil && pm != nil {
+		if resolved, err := ResolveSettings([]string{pluginName, pm.Provider.Name, pm.Name}, pm.Settings, UserSettings(), nil); err == nil {
+			cmd.Env = append(cmd.Env, resolved.Env...)
+		}
+	}
 	return cmd
 }

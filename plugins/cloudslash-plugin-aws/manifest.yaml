@@ -44,3 +44,9 @@ permissions:
       - wafv2:GetWebACL
       - route53:ListHostedZones
       - cloudwatch:GetMetricStatistics
+
+# User-visible scan settings. Pass them with: cs scan --set aws.profile=<name>
+settings:
+  - key: profile
+    description: AWS shared-config profile to use for the scan and for remediation
+    env: AWS_PROFILE

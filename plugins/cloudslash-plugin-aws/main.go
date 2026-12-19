@@ -81,6 +81,14 @@ func (p *AWSProvider) ApplyQuarantine(ctx context.Context, req *pb.QuarantineReq
 	return &pb.QuarantineResponse{Success: false}, errors.New("AWS plugin does not implement quarantine")
 }
 
+// PreflightCheck verifies the plugin's AWS credentials before a scan starts.
+func (p *AWSProvider) PreflightCheck(ctx context.Context, _ *pb.PreflightRequest) (*pb.PreflightResponse, error) {
+	if _, err := aws.Preflight(ctx); err != nil {
+		return &pb.PreflightResponse{Provider: "aws", Error: err.Error()}, nil
+	}
+	return &pb.PreflightResponse{Provider: "aws", Ok: true}, nil
+}
+
 // Remediate executes a single cloud mutation for an approved CRN and returns a
 // generic status plus an optional rollback snapshot for the engine's s.a.u layer.
 func (p *AWSProvider) Remediate(ctx context.Context, req *pb.RemediateRequest) (*pb.RemediateResponse, error) {

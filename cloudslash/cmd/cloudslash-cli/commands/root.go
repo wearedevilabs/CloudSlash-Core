@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine"
+	enginePlugin "github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
 	"github.com/DrSkyle/cloudslash/v2/pkg/telemetry"
 	"github.com/DrSkyle/cloudslash/v2/pkg/version"
 	"github.com/charmbracelet/lipgloss"
@@ -60,6 +61,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&config.RulesFile, "rules", "", "Path to YAML CEL policy rules")
 	rootCmd.PersistentFlags().StringVar(&config.HistoryURL, "history-url", "", "Remote URL for shared history storage")
 	rootCmd.PersistentFlags().StringVar(&config.OutputDir, "output-dir", "cloudslash-out", "Directory for generated artifacts")
+	rootCmd.PersistentFlags().StringArrayVar(&pluginSettingFlags, "set", nil, "Plugin setting as <plugin>.<key>=<value> (repeatable), e.g. --set aws.profile=sandbox; use *.<key> for every plugin that declares it")
 	rootCmd.PersistentFlags().StringVar(&config.OtelEndpoint, "otel-endpoint", "", "OpenTelemetry Exporter Endpoint (HTTP)")
 
 	// Keep legacy global flags functional without cluttering every subcommand's --help output.
@@ -84,6 +86,10 @@ func init() {
 	})
 
 	rootCmd.PersistentPreRun = func(cmd *cobra.Command, args []string) {
+		if err := applyPluginSettings(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 		config.TFStatePath = viper.GetString("tfstate")
 		config.RequiredTags = viper.GetString("required_tags")
 		config.SlackWebhook = viper.GetString("slack_webhook")
@@ -263,4 +269,36 @@ func renderFutureGlassHelp(cmd *cobra.Command) {
 	if cmd == rootCmd {
 		fmt.Println(dimStyle.Render("Run 'cs <command> --help' for command-specific flags and examples."))
 	}
+}
+
+// pluginSettingFlags holds the raw --set values.
+var pluginSettingFlags []string
+
+// legacyScopeSettings are the deprecated provider-specific flags. They map to
+// plain setting keys offered to every plugin that declares them.
+var legacyScopeSettings = map[string]*string{
+	"project_id":      &scanProjectID,
+	"subscription_id": &scanSubscriptionID,
+}
+
+// applyPluginSettings parses --set (and the deprecated scan flags) and hands
+// them to the plugin layer, which validates them against each plugin's manifest.
+func applyPluginSettings() error {
+	parsed, err := enginePlugin.ParseSettingFlags(pluginSettingFlags)
+	if err != nil {
+		return err
+	}
+	for key, value := range legacyScopeSettings {
+		if *value == "" {
+			continue
+		}
+		if parsed[enginePlugin.AllPluginsScope] == nil {
+			parsed[enginePlugin.AllPluginsScope] = map[string]string{}
+		}
+		if _, set := parsed[enginePlugin.AllPluginsScope][key]; !set {
+			parsed[enginePlugin.AllPluginsScope][key] = *value
+		}
+	}
+	enginePlugin.SetUserSettings(parsed)
+	return nil
 }

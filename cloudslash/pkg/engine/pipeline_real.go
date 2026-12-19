@@ -37,6 +37,8 @@ import (
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph/temporal"
 	"github.com/DrSkyle/cloudslash/v2/pkg/resource"
 	"github.com/DrSkyle/cloudslash/v2/pkg/version"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	// s.a.u Integration (cloud-agnostic: backends are injected via RegisterSAUControlPlane)
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau"
@@ -49,7 +51,9 @@ type rawPlugin struct {
 	client       *plugin.Client
 	providerName string
 	pluginID     string
-	mu           sync.RWMutex
+	// settings are the resolved user settings sent with every scan request.
+	settings map[string]string
+	mu       sync.RWMutex
 }
 
 func (p *rawPlugin) Name() string {
@@ -299,6 +303,25 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 					continue
 				}
 
+				resolved, err := engineplugin.ResolveSettings(
+					[]string{dp.ProviderName, dp.Name, manifest.Provider.Name, manifest.Name},
+					manifest.Settings, engineplugin.UserSettings(), nil)
+				if err != nil {
+					client.Kill()
+					scanErrors = append(scanErrors, fmt.Errorf("%s: %w", dp.Name, err))
+					e.recordFailedScope(strings.ToLower(dp.Name), err)
+					continue
+				}
+
+				// Ask the plugin to verify its own credentials before scanning, so a
+				// missing login fails fast with the plugin's own guidance.
+				if err := e.preflightPlugin(ctx, provider); err != nil {
+					client.Kill()
+					scanErrors = append(scanErrors, fmt.Errorf("%s: %w", dp.Name, err))
+					e.recordFailedScope(strings.ToLower(dp.Name), err)
+					continue
+				}
+
 				// Wrap provider with rate limiting
 				pluginID := strings.ToLower(dp.Name) + "-" + filepath.Base(dp.BinaryPath)
 				wrappedPlugin := &rawPlugin{
@@ -306,6 +329,7 @@ func runRealPipeline(ctx context.Context, e *Engine) <-chan error {
 					client:       client,
 					providerName: strings.ToLower(dp.Name),
 					pluginID:     pluginID,
+					settings:     resolved.Config,
 				}
 
 				// Register with rate limiter after provider handshake to ensure handshake is allowed through rate limiter
@@ -633,13 +657,13 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 
 	e.Logger.Info("Scanning via Plugin", "region", region)
 
-	scanConfig := map[string]string{"region": region}
-	if e.config.ProjectID != "" {
-		scanConfig["project_id"] = e.config.ProjectID
+	// Settings are the plugin's own, resolved from its manifest and the user's
+	// --set values. Core never interprets them.
+	scanConfig := make(map[string]string, len(provider.settings)+1)
+	for k, v := range provider.settings {
+		scanConfig[k] = v
 	}
-	if e.config.SubscriptionID != "" {
-		scanConfig["subscription_id"] = e.config.SubscriptionID
-	}
+	scanConfig["region"] = region
 
 	stream, err := provider.Scan(ctx, scanConfig)
 	if err != nil {
@@ -884,4 +908,39 @@ func applyPluginFinding(g *graph.Graph, fcrn crn.CRN, f *pb.Finding) {
 	}
 	list = append(list, entry)
 	n.Properties["findings"] = list
+}
+
+// recordFailedScope marks a plugin as skipped so the scan reports a partial
+// result instead of silently dropping it.
+func (e *Engine) recordFailedScope(scope string, err error) {
+	e.Graph.Mu.Lock()
+	defer e.Graph.Mu.Unlock()
+	e.Graph.Metadata.Partial = true
+	e.Graph.Metadata.FailedScopes = append(e.Graph.Metadata.FailedScopes, graph.ScopeError{Scope: scope, Error: err.Error()})
+}
+
+// preflightTimeout bounds the plugin's credential self-check.
+const preflightTimeout = 20 * time.Second
+
+// preflightPlugin runs the plugin's PreflightCheck. A plugin that does not
+// implement it (gRPC Unimplemented) is assumed ready; credential errors then
+// surface when the scan runs.
+func (e *Engine) preflightPlugin(ctx context.Context, provider shared.Provider) error {
+	pctx, cancel := context.WithTimeout(ctx, preflightTimeout)
+	defer cancel()
+	resp, err := provider.PreflightCheck(pctx)
+	if err != nil {
+		if status.Code(err) == codes.Unimplemented {
+			return nil
+		}
+		return fmt.Errorf("preflight: %w", err)
+	}
+	if resp != nil && !resp.Ok {
+		msg := strings.TrimSpace(resp.Error)
+		if msg == "" {
+			msg = "plugin reported it is not ready"
+		}
+		return fmt.Errorf("preflight failed: %s", msg)
+	}
+	return nil
 }

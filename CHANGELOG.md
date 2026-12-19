@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Synthetic demo and mock modes**: removed the fake-data generator, `--mock`, `cs tui --demo`, `cs policy test --demo`, `cs mcp --demo` and the TUI demo sandbox. Every finding now comes from a real scan.
 
 ### Added
+- **Generic plugin settings**: plugins declare scan settings in their manifest (`settings:` with key, optional env variable, required flag). Users pass them with `--set <plugin>.<key>=<value>` (for example `--set aws.profile=sandbox`); Core validates them against the manifest, sends them in the scan config and exports declared env variables to the plugin process. `--project-id` and `--subscription-id` are deprecated aliases, and the hard-coded provider keys are gone from the engine.
+- **Real preflight**: Core calls each plugin's `PreflightCheck` before scanning and skips a plugin whose credentials fail, reporting the plugin's own guidance. Plugins that do not implement it are assumed ready. The AWS plugin implements it with a read-only `sts:GetCallerIdentity`.
 - **7-Tab Terminal UI (`cs tui`)**: Overview, Resources & Inspector, Waste, Carbon Intensity (SCI), Dinic Min-Cut Topology, Plans & Local Audit Ledger, and Plugin Manager.
 - **Live scans in TUI**: Runs live, read-only plugin scans with `[r]` in-place rescan.
 - **Horizon Sync & Signed Plan Handoff**: Sync local snapshots (`cs sync` / `[S]`), fetch signed plans (`[f]`), preview dry-runs (`[R]`), and execute v2 signed plans via `planexec` with local execution journaling (`~/.cloudslash/planexec`) and tamper-evident audit logging (`~/.cloudslash/audit`).
