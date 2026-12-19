@@ -48,8 +48,6 @@ const (
 // Config holds engine settings.
 type Config struct {
 	Region           string
-	ProjectID        string
-	SubscriptionID   string
 	TFStatePath      string
 	RequiredTags     string
 	SlackWebhook     string

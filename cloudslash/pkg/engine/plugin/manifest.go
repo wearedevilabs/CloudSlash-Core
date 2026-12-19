@@ -43,6 +43,7 @@ type PluginManifest struct {
 		Items []Capability
 	}
 	Auth        *sdkmanifest.AuthSpec
+	Settings    []sdkmanifest.Setting
 	Permissions map[string]map[string][]string
 	Signature   string
 }
@@ -71,15 +72,16 @@ func LoadManifest(pluginPath string) (*PluginManifest, error) {
 // parseLegacyYAML converts the simple manifest.yaml format into a PluginManifest.
 func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 	var y struct {
-		Name             string   `yaml:"name"`
-		Version          string   `yaml:"version"`
-		Description      string   `yaml:"description"`
-		Author           string   `yaml:"author"`
-		License          string   `yaml:"license"`
+		Name             string                `yaml:"name"`
+		Version          string                `yaml:"version"`
+		Description      string                `yaml:"description"`
+		Author           string                `yaml:"author"`
+		License          string                `yaml:"license"`
 		Provider         any                   `yaml:"provider"`
 		Capabilities     any                   `yaml:"capabilities"`
 		SupportedRegions []string              `yaml:"supported_regions"`
 		Auth             *sdkmanifest.AuthSpec `yaml:"auth"`
+		Settings         []sdkmanifest.Setting `yaml:"settings"`
 	}
 	if err := yaml.Unmarshal(data, &y); err != nil {
 		return nil, fmt.Errorf("parse manifest.yaml: %w", err)
@@ -89,7 +91,7 @@ func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 	}
 	pm := &PluginManifest{
 		Name: y.Name, Version: y.Version, Type: "scanner", Author: y.Author,
-		License: y.License, Description: y.Description, Auth: y.Auth,
+		License: y.License, Description: y.Description, Auth: y.Auth, Settings: y.Settings,
 	}
 	switch pv := y.Provider.(type) {
 	case string:
@@ -148,6 +150,7 @@ func parsePluginJSON(data []byte) (*PluginManifest, error) {
 		Description:          m.Description,
 		CloudSlashMinVersion: m.CloudSlashMinVersion,
 		Auth:                 m.Auth,
+		Settings:             m.Settings,
 		Signature:            m.Signature,
 	}
 

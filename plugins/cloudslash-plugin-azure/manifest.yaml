@@ -31,3 +31,9 @@ permissions:
       - Microsoft.ContainerService/managedClusters/read
       - Microsoft.DBforMySQL/servers/read
       - Microsoft.Cache/Redis/read
+
+settings:
+  - key: subscription_id
+    description: Azure subscription to scan
+    env: AZURE_SUBSCRIPTION_ID
+    required: true

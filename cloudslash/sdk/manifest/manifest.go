@@ -56,6 +56,10 @@ type Manifest struct {
 	// Connections describes provider-neutral setup flows that a UI may render.
 	// Cloud-specific field names and instructions belong to the plugin.
 	Connections []ConnectionMethod `json:"connections,omitempty"`
+	// Settings declares the scan settings a user may pass to this plugin
+	// (for example a credentials profile or a project ID). Core validates and
+	// forwards them without knowing what they mean.
+	Settings []Setting `json:"settings,omitempty" yaml:"settings,omitempty"`
 	// Auth declares the plugin's authentication instructions and strict
 	// environment-variable allowlist enforced by Core's per-plugin env sandbox.
 	Auth *AuthSpec `json:"auth,omitempty" yaml:"auth,omitempty"`
@@ -112,6 +116,18 @@ type ConnectionField struct {
 	Generated   bool               `json:"generated,omitempty"`
 	Placeholder string             `json:"placeholder,omitempty"`
 	Options     []ConnectionOption `json:"options,omitempty"`
+}
+
+// Setting is one user-supplied scan setting. Core sends the resolved value to
+// the plugin in ScanRequest.config under Key. When Env is set, Core also reads
+// that host environment variable as a fallback and exports the value to the
+// plugin process under the same name, which lets plugins keep using their
+// provider SDK's standard variables.
+type Setting struct {
+	Key         string `json:"key" yaml:"key"`
+	Description string `json:"description,omitempty" yaml:"description,omitempty"`
+	Env         string `json:"env,omitempty" yaml:"env,omitempty"`
+	Required    bool   `json:"required,omitempty" yaml:"required,omitempty"`
 }
 
 type ConnectionOption struct {
@@ -201,6 +217,8 @@ var binaryTypes = map[string]bool{
 }
 
 var nameRegex = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+var validEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
 var connectionKeyRegex = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 var validCapabilityEffects = map[string]bool{"read": true, "compute": true}
@@ -307,6 +325,20 @@ func (m *Manifest) Validate() error {
 			if (field.Type == "select" || field.Type == "multiselect") && len(field.Options) == 0 {
 				return fmt.Errorf("manifest: connection %q field %q requires options", connection.ID, field.Key)
 			}
+		}
+	}
+
+	seenSettings := map[string]bool{}
+	for _, st := range m.Settings {
+		if !connectionKeyRegex.MatchString(st.Key) {
+			return fmt.Errorf("manifest: invalid setting key %q", st.Key)
+		}
+		if seenSettings[st.Key] {
+			return fmt.Errorf("manifest: duplicate setting %q", st.Key)
+		}
+		seenSettings[st.Key] = true
+		if st.Env != "" && !validEnvName.MatchString(st.Env) {
+			return fmt.Errorf("manifest: setting %q has invalid env name %q", st.Key, st.Env)
 		}
 	}
 

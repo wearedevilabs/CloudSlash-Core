@@ -214,3 +214,28 @@ func TestCanonicalJSONStable(t *testing.T) {
 		t.Fatalf("canonical JSON not stable:\n%s\n%s", c1, c2)
 	}
 }
+
+func TestSettingsValidation(t *testing.T) {
+	base := func() *Manifest {
+		return &Manifest{SchemaVersion: SchemaVersion, Name: "demo", Version: "1.0.0", Type: "provider", Description: "demo", Entrypoints: &Entrypoints{Binary: &BinaryEntrypoint{Command: "demo"}}, Assets: []Asset{{Platform: "linux/amd64", URL: "https://example.com/d", SHA256: strings.Repeat("a", 64)}},
+			Settings: []Setting{{Key: "profile", Env: "DEMO_PROFILE"}}}
+	}
+	if err := base().Validate(); err != nil {
+		t.Fatalf("valid settings rejected: %v", err)
+	}
+	m := base()
+	m.Settings = append(m.Settings, Setting{Key: "profile"})
+	if err := m.Validate(); err == nil {
+		t.Fatal("duplicate setting must fail")
+	}
+	m = base()
+	m.Settings[0].Key = "Bad Key"
+	if err := m.Validate(); err == nil {
+		t.Fatal("invalid key must fail")
+	}
+	m = base()
+	m.Settings[0].Env = "has space"
+	if err := m.Validate(); err == nil {
+		t.Fatal("invalid env name must fail")
+	}
+}

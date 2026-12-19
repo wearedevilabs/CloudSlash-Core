@@ -87,6 +87,21 @@
         "$ref": "#/$defs/connectionMethod"
       }
     },
+    "settings": {
+      "type": "array",
+      "description": "Scan settings a user may pass to this plugin; opaque to the core.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key"],
+        "properties": {
+          "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+          "description": { "type": "string" },
+          "env": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$" },
+          "required": { "type": "boolean" }
+        }
+      }
+    },
     "permissions": {
       "type": "object",
       "description": "Provider-scoped least-privilege IAM actions; opaque to the core",

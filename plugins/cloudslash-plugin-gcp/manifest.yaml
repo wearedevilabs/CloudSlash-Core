@@ -32,3 +32,9 @@ permissions:
       - sql.instances.list
       - redis.instances.list
       - bigtable.instances.list
+
+settings:
+  - key: project_id
+    description: Google Cloud project to scan
+    env: GOOGLE_CLOUD_PROJECT
+    required: true
