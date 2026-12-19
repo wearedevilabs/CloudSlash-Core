@@ -7,6 +7,10 @@ import "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
 
 // toCRN uses the shared wire contract so ARN IDs containing colons remain
 // a single escaped CRN segment.
+// PlaceholderAccount is the account segment scanners put in CRNs before the
+// real account ID is known. The collector replaces it when streaming.
+const PlaceholderAccount = "current"
+
 func toCRN(region, account, service, typ, id string) string {
 	return crn.New("aws", region, service, typ, account, id).String()
 }

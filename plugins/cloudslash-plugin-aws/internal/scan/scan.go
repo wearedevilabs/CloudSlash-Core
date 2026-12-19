@@ -32,7 +32,15 @@ func Run(ctx context.Context, config map[string]string, stream pb.Provider_ScanS
 		return fmt.Errorf("aws plugin: client init: %w", err)
 	}
 
+	// sts:GetCallerIdentity is read-only and needs no IAM permission. The ID goes
+	// into every streamed CRN so remediation can verify it later.
+	account, err := client.VerifyIdentity(ctx)
+	if err != nil {
+		return fmt.Errorf("aws plugin: %w", err)
+	}
+
 	c := aws.NewCollector()
+	c.SetAccount(account)
 
 	ec2Scanner := aws.NewEC2Scanner(client.Config, c)
 	s3Scanner := aws.NewS3Scanner(client.Config, c, logger)
