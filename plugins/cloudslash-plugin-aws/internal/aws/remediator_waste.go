@@ -142,6 +142,7 @@ func remediateNATGateway(ctx context.Context, client wasteEC2API, id, action str
 	}
 	snap := map[string]string{
 		"nat_gateway_id":    id,
+		"rollback_action":   "restore",
 		"subnet_id":         aws.ToString(nat.SubnetId),
 		"connectivity_type": string(nat.ConnectivityType),
 		"reversible":        "true",
@@ -221,6 +222,7 @@ func remediateNetworkInterface(ctx context.Context, client wasteEC2API, id, acti
 		Status:  "deleted",
 		Snapshot: map[string]string{
 			"eni_id":             id,
+			"rollback_action":    "restore",
 			"subnet_id":          aws.ToString(eni.SubnetId),
 			"private_ip":         aws.ToString(eni.PrivateIpAddress),
 			"security_group_ids": strings.Join(sgs, ","),
@@ -314,4 +316,63 @@ func remediateLoadBalancer(ctx context.Context, client wasteELBAPI, name, action
 			"reversible":        "false",
 		},
 	}, nil
+}
+
+// resolveRollbackAction translates the generic verbs `cs revert` sends
+// ("rollback"/"restore" plus original_action) into this plugin's concrete
+// actions. Anything that cannot be undone maps to "" so validation rejects it
+// with a clear message instead of guessing.
+func resolveRollbackAction(service, typ, action string, props map[string]string) string {
+	if action != "rollback" && action != "restore" {
+		return action
+	}
+	original := strings.ToLower(props["original_action"])
+	if original == "" {
+		return action
+	}
+	switch service + "/" + typ {
+	case "ec2/instance", "rds/db-instance":
+		if original == "stop" {
+			return "start"
+		}
+	case "ec2/volume", "ec2/natgateway", "ec2/eni":
+		if original == "delete" {
+			return "restore"
+		}
+	}
+	return "irreversible"
+}
+
+// wasteVolumeAPI is the slice of EC2 needed to restore a deleted volume.
+type wasteVolumeAPI interface {
+	DescribeSnapshots(ctx context.Context, in *ec2.DescribeSnapshotsInput, optFns ...func(*ec2.Options)) (*ec2.DescribeSnapshotsOutput, error)
+	CreateVolume(ctx context.Context, in *ec2.CreateVolumeInput, optFns ...func(*ec2.Options)) (*ec2.CreateVolumeOutput, error)
+}
+
+// restoreEBSVolume recreates a deleted volume from the safety snapshot taken
+// before deletion. The new volume has a new ID.
+func restoreEBSVolume(ctx context.Context, client wasteVolumeAPI, snap map[string]string, dryRun bool) (*pb.RemediateResponse, error) {
+	snapID, az := snap["snapshot_id"], snap["availability_zone"]
+	if snapID == "" || az == "" {
+		return fail("restore needs the delete snapshot (snapshot_id, availability_zone)"), nil
+	}
+	out, err := client.DescribeSnapshots(ctx, &ec2.DescribeSnapshotsInput{SnapshotIds: []string{snapID}})
+	if err != nil {
+		return fail("%s", err.Error()), nil
+	}
+	if len(out.Snapshots) != 1 || out.Snapshots[0].State != ec2types.SnapshotStateCompleted {
+		return fail("safety snapshot %s is missing or not completed", snapID), nil
+	}
+	if dryRun {
+		return &pb.RemediateResponse{Success: true, Status: "ready"}, nil
+	}
+	in := &ec2.CreateVolumeInput{SnapshotId: aws.String(snapID), AvailabilityZone: aws.String(az)}
+	if t := snap["volume_type"]; t != "" {
+		in.VolumeType = ec2types.VolumeType(t)
+	}
+	created, err := client.CreateVolume(ctx, in)
+	if err != nil {
+		return fail("%s", err.Error()), nil
+	}
+	return &pb.RemediateResponse{Success: true, Status: "restored", Snapshot: map[string]string{"volume_id": aws.ToString(created.VolumeId)}}, nil
 }

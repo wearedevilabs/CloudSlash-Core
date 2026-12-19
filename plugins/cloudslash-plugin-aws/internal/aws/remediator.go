@@ -40,7 +40,10 @@ func Remediate(ctx context.Context, req *pb.RemediateRequest) (*pb.RemediateResp
 		return &pb.RemediateResponse{Success: false, Error: "resource region is required"}, nil
 	}
 
-	action := strings.ToLower(req.Action)
+	action := resolveRollbackAction(service, typ, strings.ToLower(req.Action), req.Properties)
+	if action == "irreversible" {
+		return &pb.RemediateResponse{Success: false, Error: fmt.Sprintf("%s/%s deletes cannot be undone; the AWS API offers no way back", service, typ)}, nil
+	}
 	if err := validateRemediationAction(service, typ, action); err != nil {
 		return &pb.RemediateResponse{Success: false, Error: err.Error()}, nil
 	}
@@ -60,7 +63,7 @@ func Remediate(ctx context.Context, req *pb.RemediateRequest) (*pb.RemediateResp
 	case "ec2/instance":
 		return remediateEC2Instance(ctx, cfg, id, action, req.DryRun)
 	case "ec2/volume":
-		return remediateEBSVolume(ctx, cfg, id, action, req.DryRun)
+		return remediateEBSVolume(ctx, cfg, id, action, req.DryRun, req.Properties)
 	case "rds/db-instance":
 		return remediateRDS(ctx, cfg, id, action, req.DryRun)
 	case "ec2/eip":
@@ -124,15 +127,22 @@ func remediateEC2Instance(ctx context.Context, cfg aws.Config, id, action string
 		if _, err := client.StopInstances(ctx, &ec2.StopInstancesInput{InstanceIds: []string{id}}); err != nil {
 			return &pb.RemediateResponse{Success: false, Error: err.Error()}, nil
 		}
-		return &pb.RemediateResponse{Success: true, Status: "stopped", Snapshot: map[string]string{"instance_id": id}}, nil
+		return &pb.RemediateResponse{Success: true, Status: "stopped", Snapshot: map[string]string{"instance_id": id, "rollback_action": "start"}}, nil
 	}
 }
 
-func remediateEBSVolume(ctx context.Context, cfg aws.Config, id, action string, dryRun bool) (*pb.RemediateResponse, error) {
+func remediateEBSVolume(ctx context.Context, cfg aws.Config, id, action string, dryRun bool, props ...map[string]string) (*pb.RemediateResponse, error) {
 	if err := validateRemediationAction("ec2", "volume", action); err != nil {
 		return &pb.RemediateResponse{Success: false, Error: err.Error()}, nil
 	}
 	client := ec2.NewFromConfig(cfg)
+	if action == "restore" {
+		var p map[string]string
+		if len(props) > 0 {
+			p = props[0]
+		}
+		return restoreEBSVolume(ctx, client, p, dryRun)
+	}
 
 	// Validate not in-use on dry-run.
 	out, err := client.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{VolumeIds: []string{id}})
@@ -178,7 +188,14 @@ func remediateEBSVolume(ctx context.Context, cfg aws.Config, id, action string, 
 	if snap.SnapshotId != nil {
 		snapshotID = *snap.SnapshotId
 	}
-	return &pb.RemediateResponse{Success: true, Status: "deleted", Snapshot: map[string]string{"snapshot_id": snapshotID}}, nil
+	v := out.Volumes[0]
+	return &pb.RemediateResponse{Success: true, Status: "deleted", Snapshot: map[string]string{
+		"snapshot_id":       snapshotID,
+		"volume_id":         id,
+		"availability_zone": aws.ToString(v.AvailabilityZone),
+		"volume_type":       string(v.VolumeType),
+		"rollback_action":   "restore",
+	}}, nil
 }
 
 func remediateRDS(ctx context.Context, cfg aws.Config, id, action string, dryRun bool) (*pb.RemediateResponse, error) {
@@ -228,7 +245,7 @@ func remediateRDS(ctx context.Context, cfg aws.Config, id, action string, dryRun
 		if _, err := client.StopDBInstance(ctx, &rds.StopDBInstanceInput{DBInstanceIdentifier: aws.String(id)}); err != nil {
 			return &pb.RemediateResponse{Success: false, Error: err.Error()}, nil
 		}
-		return &pb.RemediateResponse{Success: true, Status: "stopped", Snapshot: map[string]string{"db_instance_id": id}}, nil
+		return &pb.RemediateResponse{Success: true, Status: "stopped", Snapshot: map[string]string{"db_instance_id": id, "rollback_action": "start"}}, nil
 	}
 }
 
@@ -241,7 +258,7 @@ func validateRemediationAction(service, typ, action string) error {
 			return nil
 		}
 	case "ec2/volume":
-		if action == "delete" {
+		if action == "delete" || action == "restore" {
 			return nil
 		}
 	case "rds/db-instance":
