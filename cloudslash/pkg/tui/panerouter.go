@@ -21,11 +21,44 @@ type DetailRenderer interface {
 	RenderDetail(ctx context.Context, resourceID, resourceType string) (ViewModel, []Action, error)
 }
 
+// PropertyDetailRenderer is an optional extension of DetailRenderer. When a
+// renderer implements it, the pane is given the resource's scan properties.
+type PropertyDetailRenderer interface {
+	RenderDetailWithProperties(ctx context.Context, resourceID, resourceType string, properties map[string]string) (ViewModel, []Action, error)
+}
+
+// DetailResolver finds a renderer for a node when no renderer is registered for
+// its resource type, for example by starting the plugin that owns the node.
+type DetailResolver func(ctx context.Context, node *NodeRow) (DetailRenderer, bool)
+
 // PaneRouter maintains a registry of detail renderers keyed by resource type.
 // It's thread-safe for concurrent TUI queries and plugin registration.
 type PaneRouter struct {
 	mu        sync.RWMutex
 	renderers map[string]DetailRenderer
+	resolver  DetailResolver
+}
+
+// SetResolver installs the fallback used when a type has no registered renderer.
+func (r *PaneRouter) SetResolver(fn DetailResolver) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.resolver = fn
+}
+
+// RendererForNode returns the renderer registered for the node's type or, failing
+// that, whatever the resolver provides.
+func (r *PaneRouter) RendererForNode(ctx context.Context, node *NodeRow) (DetailRenderer, bool) {
+	if renderer, ok := r.GetRenderer(GetResourceType(node)); ok {
+		return renderer, true
+	}
+	r.mu.RLock()
+	resolve := r.resolver
+	r.mu.RUnlock()
+	if resolve == nil || node == nil {
+		return nil, false
+	}
+	return resolve(ctx, node)
 }
 
 // NewPaneRouter creates a new PaneRouter.
@@ -114,24 +147,6 @@ type Action struct {
 	Label       string // User-facing label (e.g., "Stop Instance")
 	Description string // Brief description of what the action does
 	Dangerous   bool   // True if action is destructive/irreversible
-}
-
-// MockDetailRenderer is a test implementation that returns mock data.
-type MockDetailRenderer struct {
-	MockViewModel ViewModel
-	MockActions   []Action
-	MockError     error
-}
-
-// RenderDetail returns the mock view model.
-func (m *MockDetailRenderer) RenderDetail(ctx context.Context, resourceID, resourceType string) (ViewModel, []Action, error) {
-	time.Sleep(10 * time.Millisecond) // Simulate small delay
-	return m.MockViewModel, m.MockActions, m.MockError
-}
-
-// GetActions returns the mock actions.
-func (m *MockDetailRenderer) GetActions(ctx context.Context, resourceID, resourceType string) ([]Action, error) {
-	return m.MockActions, nil
 }
 
 // PluginDetailRenderer wraps a plugin client to implement DetailRenderer.

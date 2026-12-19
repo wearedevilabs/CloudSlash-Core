@@ -127,9 +127,12 @@ message PreflightResponse {
 // RenderDetail: Returns a ViewModel and available Actions for a resource.
 // Used by the TUI to display resource details and action menus.
 message RenderDetailRequest {
-    string resource_id = 1;   // The resource ID (e.g., instance ID, bucket name)
-    string resource_type = 2; // The resource type (e.g., "ec2", "s3", "rds")
+    string resource_id = 1;   // The resource's CRN, exactly as the plugin streamed it
+    string resource_type = 2; // "<service>/<type>" from the CRN (e.g., "ec2/instance")
     string pane_context = 3;  // "detail", "overview", or "actions"
+    // Properties the plugin streamed for this resource during the scan, with
+    // scalar values rendered as strings. Lets a plugin build its pane offline.
+    map<string, string> properties = 4;
 }
 
 message RenderDetailResponse {

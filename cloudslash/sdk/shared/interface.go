@@ -141,6 +141,23 @@ func (c *GRPCClient) RenderDetail(ctx context.Context, resourceID, resourceType,
 	})
 }
 
+// DetailWithProperties is implemented by provider clients that can pass the
+// scan-time properties of a resource to the plugin's RenderDetail, so a plugin
+// can build its pane without calling the cloud again.
+type DetailWithProperties interface {
+	RenderDetailWithProperties(ctx context.Context, resourceID, resourceType, paneContext string, properties map[string]string) (*pb.RenderDetailResponse, error)
+}
+
+// RenderDetailWithProperties is RenderDetail plus the resource's scan properties.
+func (c *GRPCClient) RenderDetailWithProperties(ctx context.Context, resourceID, resourceType, paneContext string, properties map[string]string) (*pb.RenderDetailResponse, error) {
+	return c.client.RenderDetail(ctx, &pb.RenderDetailRequest{
+		ResourceId:   resourceID,
+		ResourceType: resourceType,
+		PaneContext:  paneContext,
+		Properties:   properties,
+	})
+}
+
 // RemediatorPlugin is the implementation of plugin.GRPCPlugin for the
 // Remediator service.
 type RemediatorPlugin struct {
