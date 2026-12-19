@@ -33,3 +33,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_PAT: ${{ secrets.GH_PAT }}
+
+  verify-formula:
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Homebrew formula checksums match the release
+        run: |
+          for i in 1 2 3 4 5; do
+            if ./scripts/verify-formula-checksums.sh "${GITHUB_REF_NAME}"; then exit 0; fi
+            echo "Retrying in 30s (tap may still be updating)..."
+            sleep 30
+          done
+          exit 1
