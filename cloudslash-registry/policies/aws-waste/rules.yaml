@@ -24,3 +24,43 @@ rules:
     priority: 60
     providers: [aws]
     expression: "is_waste && cost > 50.0"
+
+  - id: aws-unassociated-elastic-ip
+    description: Flag Elastic IPs that are allocated but not associated with anything
+    severity: warning
+    enforcement: warn
+    priority: 75
+    providers: [aws]
+    expression: "'Service' in props && string(props.Service) == 'EIP' && !('AssociationId' in props)"
+
+  - id: aws-idle-nat-gateway
+    description: Flag NAT gateways with no connections in the last 7 days
+    severity: warning
+    enforcement: warn
+    priority: 85
+    providers: [aws]
+    expression: "'Service' in props && string(props.Service) == 'NATGateway' && 'SumConnections7d' in props && double(props.SumConnections7d) == 0.0"
+
+  - id: aws-idle-load-balancer
+    description: Flag application load balancers with no requests in the last 7 days
+    severity: warning
+    enforcement: warn
+    priority: 80
+    providers: [aws]
+    expression: "'Service' in props && string(props.Service) == 'ALB' && 'SumRequests7d' in props && double(props.SumRequests7d) == 0.0"
+
+  - id: aws-old-unreferenced-snapshot
+    description: Flag EBS snapshots older than 90 days that no AMI references
+    severity: info
+    enforcement: warn
+    priority: 50
+    providers: [aws]
+    expression: "'UsedByAMI' in props && !bool(props.UsedByAMI) && 'AgeDays' in props && double(props.AgeDays) > 90.0"
+
+  - id: aws-orphaned-network-interface
+    description: Flag detached network interfaces that no resource owns
+    severity: info
+    enforcement: warn
+    priority: 40
+    providers: [aws]
+    expression: "'Orphaned' in props && bool(props.Orphaned)"

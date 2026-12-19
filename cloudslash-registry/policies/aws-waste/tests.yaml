@@ -1,0 +1,17 @@
+# Fixtures for rules.yaml. The core policy engine runs every policies/*/tests.yaml
+# generically; nothing provider-specific lives in the core.
+cases:
+  - {name: unassociated eip, rule: aws-unassociated-elastic-ip, hit: true, cost: 3.65, props: {Service: EIP}}
+  - {name: associated eip, rule: aws-unassociated-elastic-ip, hit: false, props: {Service: EIP, AssociationId: eipassoc-1}}
+  - {name: idle nat, rule: aws-idle-nat-gateway, hit: true, cost: 32.85, props: {Service: NATGateway, SumConnections7d: 0.0}}
+  - {name: busy nat, rule: aws-idle-nat-gateway, hit: false, cost: 32.85, props: {Service: NATGateway, SumConnections7d: 5000.0}}
+  - {name: nat without metrics, rule: aws-idle-nat-gateway, hit: false, cost: 32.85, props: {Service: NATGateway}}
+  - {name: idle alb, rule: aws-idle-load-balancer, hit: true, cost: 16.4, props: {Service: ALB, SumRequests7d: 0.0}}
+  - {name: busy alb, rule: aws-idle-load-balancer, hit: false, cost: 16.4, props: {Service: ALB, SumRequests7d: 10.0}}
+  - {name: old orphan snapshot, rule: aws-old-unreferenced-snapshot, hit: true, cost: 5, props: {UsedByAMI: false, AgeDays: 200.0}}
+  - {name: old ami snapshot, rule: aws-old-unreferenced-snapshot, hit: false, cost: 5, props: {UsedByAMI: true, AgeDays: 200.0}}
+  - {name: young snapshot, rule: aws-old-unreferenced-snapshot, hit: false, cost: 5, props: {UsedByAMI: false, AgeDays: 10.0}}
+  - {name: orphaned eni, rule: aws-orphaned-network-interface, hit: true, props: {Orphaned: true}}
+  - {name: service eni, rule: aws-orphaned-network-interface, hit: false, props: {Orphaned: false}}
+  - {name: stopped instance with ebs, rule: aws-stopped-instance-spend, hit: true, cost: 8, props: {State: stopped}}
+  - {name: unattached volume, rule: aws-unattached-ebs, hit: true, cost: 8, props: {State: available}}
