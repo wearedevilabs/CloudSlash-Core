@@ -29,9 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.2.0] - 2026-09-08
 
-### Removed
-- **Synthetic demo and mock modes**: removed the fake-data generator, `--mock`, `cs tui --demo`, `cs policy test --demo`, `cs mcp --demo` and the TUI demo sandbox. Every finding now comes from a real scan.
-
 ### Added
 - Parallel scanning engine with AIMD concurrency control.
 - Multi-provider graph linking across CRNs.
