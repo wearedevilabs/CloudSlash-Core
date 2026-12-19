@@ -28,8 +28,9 @@ func (d Dashboard) renderMode1(h int) string {
 	providerCost := make(map[string]float64)
 	var totalCarbonKg, gridSum float64
 	var wasteCount int
-	for i := range d.display {
-		n := &d.display[i]
+	scoped := d.scopedDisplay()
+	for i := range scoped {
+		n := &scoped[i]
 		p := n.Prov
 		if p == "" {
 			p = "local"
@@ -44,8 +45,8 @@ func (d Dashboard) renderMode1(h int) string {
 		}
 	}
 	avgGrid := 284.0
-	if len(d.display) > 0 {
-		avgGrid = gridSum / float64(len(d.display))
+	if len(scoped) > 0 {
+		avgGrid = gridSum / float64(len(scoped))
 	}
 
 	ribbon := d.renderOverviewMetricRibbon(len(providers), wasteCount, totalCarbonKg, avgGrid)

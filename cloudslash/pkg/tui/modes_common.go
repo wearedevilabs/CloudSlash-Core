@@ -128,7 +128,9 @@ func (d Dashboard) visibleNodesList() []*NodeRow {
 	}
 	if len(list) == 0 && len(d.display) > 0 {
 		for i := range d.display {
-			list = append(list, &d.display[i])
+			if d.inPluginScope(&d.display[i]) {
+				list = append(list, &d.display[i])
+			}
 		}
 	}
 	return list
@@ -153,7 +155,7 @@ func (d Dashboard) wasteNodes() []*NodeRow {
 	var waste []*NodeRow
 	for i := range d.display {
 		n := &d.display[i]
-		if isNodeWaste(n) {
+		if isNodeWaste(n) && d.inPluginScope(n) {
 			waste = append(waste, n)
 		}
 	}
