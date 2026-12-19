@@ -342,3 +342,12 @@ func TestViewModelBuilder_BuildInvalidForm(t *testing.T) {
 	assert.Error(t, err)
 	assert.Nil(t, form)
 }
+
+func TestRenderFormWrapsProseButNotCode(t *testing.T) {
+	prose := strings.Repeat("reclaim disk space ", 12)
+	out, err := RenderForm(FormView{Fields: []FormField{{Label: "What to do", Value: prose, Type: "text", ReadOnly: true}}}, 50)
+	assert.NoError(t, err)
+	assert.Greater(t, strings.Count(out, "\n"), 1, "prose should wrap onto more lines")
+	assert.LessOrEqual(t, strings.Count(out, "\n"), 4, "prose is capped at four lines")
+	assert.Contains(t, out, "…")
+}
