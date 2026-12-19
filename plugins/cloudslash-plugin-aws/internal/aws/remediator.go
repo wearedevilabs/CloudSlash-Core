@@ -33,6 +33,9 @@ func Remediate(ctx context.Context, req *pb.RemediateRequest) (*pb.RemediateResp
 	if id == "" || account == "" {
 		return &pb.RemediateResponse{Success: false, Error: "invalid crn: " + req.Crn}, nil
 	}
+	if account == PlaceholderAccount {
+		return &pb.RemediateResponse{Success: false, Error: "resource CRN has no account ID; rescan with this version and retry"}, nil
+	}
 	if region == "" {
 		region = req.Properties["region"]
 	}

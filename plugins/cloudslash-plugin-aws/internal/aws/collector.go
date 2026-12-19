@@ -56,6 +56,9 @@ type Collector struct {
 	edges []*Edge
 	byCRN map[string]*Node
 	bg    *scankit.Group
+	// account replaces the placeholder account segment in every CRN that is
+	// streamed out, so the engine and the remediator see the real account.
+	account string
 }
 
 // NewCollector returns an empty collector.
@@ -108,6 +111,29 @@ func (c *Collector) SetProperty(crn, key string, value interface{}) bool {
 	return true
 }
 
+// SetAccount sets the AWS account ID written into streamed CRNs. Scanners build
+// CRNs with the placeholder account "current" because they run before the
+// account is known to them; the real ID is substituted when nodes and edges are
+// converted for streaming.
+func (c *Collector) SetAccount(id string) {
+	c.mu.Lock()
+	c.account = id
+	c.mu.Unlock()
+}
+
+// outCRN returns raw with the placeholder account replaced by the real one.
+// Callers hold c.mu.
+func (c *Collector) outCRN(raw string) string {
+	if c.account == "" {
+		return raw
+	}
+	region, service, typ, account, id := parseCRN(raw)
+	if id == "" || account != PlaceholderAccount {
+		return raw
+	}
+	return toCRN(region, c.account, service, typ, id)
+}
+
 // Go runs fn in the background with bounded concurrency. Wait blocks until all
 // such tasks have finished.
 func (c *Collector) Go(ctx context.Context, name string, fn func(context.Context)) {
@@ -140,7 +166,7 @@ func (c *Collector) Nodes() []*pb.Node {
 	out := make([]*pb.Node, 0, len(c.nodes))
 	for _, n := range c.nodes {
 		props, _ := json.Marshal(n.Properties)
-		out = append(out, &pb.Node{Crn: n.CRN, Properties: props, Cost: n.Cost})
+		out = append(out, &pb.Node{Crn: c.outCRN(n.CRN), Properties: props, Cost: n.Cost})
 	}
 	return out
 }
@@ -151,7 +177,7 @@ func (c *Collector) Edges() []*pb.Edge {
 	defer c.mu.RUnlock()
 	out := make([]*pb.Edge, 0, len(c.edges))
 	for _, e := range c.edges {
-		out = append(out, &pb.Edge{SourceCrn: e.Source, TargetCrn: e.Target, Relation: string(e.Type)})
+		out = append(out, &pb.Edge{SourceCrn: c.outCRN(e.Source), TargetCrn: c.outCRN(e.Target), Relation: string(e.Type)})
 	}
 	return out
 }
