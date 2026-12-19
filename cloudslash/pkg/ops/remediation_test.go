@@ -6,6 +6,7 @@ package ops
 import (
 	"encoding/json"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
@@ -22,7 +23,7 @@ func TestExportRemediationDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("plan permissions: %v", info.Mode())
 	}
 	data, err := os.ReadFile(path)

@@ -12,6 +12,7 @@ import (
 
 func TestSaveSnapshotUsesCanonicalCoreDigest(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	g := graph.NewGraph()
 	defer g.CloseAndWait()
 	a := crn.New("source-a", "scope", "compute", "instance", "", "a")
@@ -37,7 +38,11 @@ func TestSaveSnapshotUsesCanonicalCoreDigest(t *testing.T) {
 		if err := SaveSnapshot(g); err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".cloudslash", "state", "latest.json"))
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(home, ".cloudslash", "state", "latest.json"))
 		if err != nil {
 			t.Fatal(err)
 		}

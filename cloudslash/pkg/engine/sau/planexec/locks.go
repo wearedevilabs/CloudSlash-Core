@@ -39,13 +39,7 @@ func (s *FileStore) lockTargets(plan core.Plan, recovery ...bool) (func(bool), e
 		return nil, errors.New("plan execution: target directory must be private")
 	}
 	// Persist the target directory itself before any ownership can authorize work.
-	parent, err := os.Open(s.Dir)
-	if err != nil {
-		return nil, err
-	}
-	err = parent.Sync()
-	parent.Close()
-	if err != nil {
+	if err := fslock.SyncDir(s.Dir); err != nil {
 		return nil, err
 	}
 	names := make([]string, 0, len(plan.Actions))
@@ -113,14 +107,7 @@ func (s *FileStore) lockTargets(plan core.Plan, recovery ...bool) (func(bool), e
 			return nil, err
 		}
 	}
-	directory, err := os.Open(dir)
-	if err != nil {
-		closeFiles()
-		return nil, err
-	}
-	err = directory.Sync()
-	directory.Close()
-	if err != nil {
+	if err := fslock.SyncDir(dir); err != nil {
 		closeFiles()
 		return nil, err
 	}

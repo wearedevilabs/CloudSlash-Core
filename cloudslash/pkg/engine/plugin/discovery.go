@@ -23,28 +23,24 @@ func FindPlugin(name string) (string, error) {
 	// 1. Check ./plugins/
 	cwd, err := os.Getwd()
 	if err == nil {
-		localPath := filepath.Join(cwd, "plugins", name)
-		if fileExists(localPath) {
-			return localPath, nil
+		if p, ok := resolveFile(filepath.Join(cwd, "plugins", name)); ok {
+			return p, nil
 		}
 		// Also check bin/plugins (common in Makefiles)
-		binPluginsPath := filepath.Join(cwd, "bin", "plugins", name)
-		if fileExists(binPluginsPath) {
-			return binPluginsPath, nil
+		if p, ok := resolveFile(filepath.Join(cwd, "bin", "plugins", name)); ok {
+			return p, nil
 		}
 	}
 
 	// 2. Check ~/.cloudslash/plugins/
 	home, err := os.UserHomeDir()
 	if err == nil {
-		userPath := filepath.Join(home, ".cloudslash", "plugins", name)
-		if fileExists(userPath) {
-			return userPath, nil
+		if p, ok := resolveFile(filepath.Join(home, ".cloudslash", "plugins", name)); ok {
+			return p, nil
 		}
 		provider := strings.TrimPrefix(name, "cloudslash-plugin-")
-		bundlePath := filepath.Join(home, ".cloudslash", "plugins", provider, name)
-		if fileExists(bundlePath) {
-			return bundlePath, nil
+		if p, ok := resolveFile(filepath.Join(home, ".cloudslash", "plugins", provider, name)); ok {
+			return p, nil
 		}
 	}
 
@@ -57,17 +53,23 @@ func FindPlugin(name string) (string, error) {
 	return "", fmt.Errorf("plugin %q not found in ./plugins, ~/.cloudslash/plugins, or $PATH", name)
 }
 
-func fileExists(path string) bool {
-	// Windows support
+// resolveFile returns the path of an existing file. On Windows a path without
+// an extension also matches its ".exe" form, and the returned path includes it
+// so the caller can launch the file directly.
+func resolveFile(path string) (string, bool) {
 	if runtime.GOOS == "windows" && filepath.Ext(path) == "" {
 		path += ".exe"
 	}
-
 	info, err := os.Stat(path)
-	if err != nil {
-		return false
+	if err != nil || info.IsDir() {
+		return "", false
 	}
-	return !info.IsDir()
+	return path, true
+}
+
+func fileExists(path string) bool {
+	_, ok := resolveFile(path)
+	return ok
 }
 
 // DiscoveredPlugin represents a plugin binary found at runtime.

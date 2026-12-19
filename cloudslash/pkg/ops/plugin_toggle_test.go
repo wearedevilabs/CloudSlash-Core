@@ -12,6 +12,7 @@ import (
 func TestSetPluginEnabled(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLOUDSLASH_HOME", filepath.Join(home, ".cloudslash"))
 
 	pluginDir := filepath.Join(home, ".cloudslash", "plugins", "demo")

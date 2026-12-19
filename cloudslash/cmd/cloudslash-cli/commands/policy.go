@@ -327,12 +327,12 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 
 	if policyTestJSON {
 		type jsonRuleResult struct {
-			ID          string   `json:"id"`
-			Action      string   `json:"action"`
-			Severity    string   `json:"severity"`
-			Expression  string   `json:"expression"`
-			MatchCount  int      `json:"match_count"`
-			SampleCRNs  []string `json:"sample_crns,omitempty"`
+			ID         string   `json:"id"`
+			Action     string   `json:"action"`
+			Severity   string   `json:"severity"`
+			Expression string   `json:"expression"`
+			MatchCount int      `json:"match_count"`
+			SampleCRNs []string `json:"sample_crns,omitempty"`
 		}
 		out := struct {
 			File       string           `json:"file"`
@@ -456,4 +456,3 @@ func runPolicyLint(cmd *cobra.Command, args []string) error {
 	}
 	return nil
 }
-

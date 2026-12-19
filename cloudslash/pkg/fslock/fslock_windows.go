@@ -29,3 +29,17 @@ func TryLock(f *os.File) error {
 // IsPrivate always reports true: Windows does not expose Unix permission bits,
 // and access is controlled by the ACL of the user's profile directory.
 func IsPrivate(fs.FileInfo) bool { return true }
+
+// SyncDir checks that the directory can be opened. Windows cannot fsync a
+// directory handle (the call fails with "Access is denied"); NTFS journals
+// directory metadata itself and file contents are still synced by their owners.
+func SyncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return d.Close()
+}
+
+// SyncOpenDir is a no-op on Windows for the reason given on SyncDir.
+func SyncOpenDir(*os.File) error { return nil }

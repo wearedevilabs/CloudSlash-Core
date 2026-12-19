@@ -10,6 +10,7 @@ import (
 func TestSync_NoSessionSucceeds(t *testing.T) {
 	tempHome := t.TempDir()
 	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
 
 	oldDryRun := syncDryRun
 	syncDryRun = false

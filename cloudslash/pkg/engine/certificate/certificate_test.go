@@ -6,6 +6,7 @@ package certificate
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -71,6 +72,9 @@ func TestWritesKeysWithSecurePermissions(t *testing.T) {
 		t.Fatalf("LoadOrGenerate: %v", err)
 	}
 
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits; access is governed by the profile ACL")
+	}
 	fi, err := os.Stat(priv)
 	if err != nil {
 		t.Fatalf("stat private key: %v", err)

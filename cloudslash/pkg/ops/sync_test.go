@@ -56,6 +56,7 @@ func TestExtractSnapshotID(t *testing.T) {
 func TestSync_NoSession(t *testing.T) {
 	tempHome := t.TempDir()
 	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
 
 	res, err := Sync(context.Background(), SyncInput{})
 	if err != nil {
@@ -69,6 +70,7 @@ func TestSync_NoSession(t *testing.T) {
 func TestSync_DryRun(t *testing.T) {
 	tempHome := t.TempDir()
 	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
 
 	// Seed a valid session token and a local snapshot.
 	if err := saveTestToken(t, tempHome); err != nil {
@@ -101,6 +103,7 @@ func TestSync_DryRun(t *testing.T) {
 func TestSync_NoScanData(t *testing.T) {
 	tempHome := t.TempDir()
 	t.Setenv("HOME", tempHome)
+	t.Setenv("USERPROFILE", tempHome)
 
 	if err := saveTestToken(t, tempHome); err != nil {
 		t.Fatal(err)

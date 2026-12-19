@@ -18,6 +18,7 @@ func TestStreamingMetrics_EarlyArrival(t *testing.T) {
 
 	// In a real scenario, this would record arrivals from streaming
 	// For now, use deterministic mock
+	time.Sleep(5 * time.Millisecond) // Windows timer resolution is coarse
 	metrics.RecordArrival(0, "test-resource")
 	metrics.RecordArrival(1, "test-resource")
 

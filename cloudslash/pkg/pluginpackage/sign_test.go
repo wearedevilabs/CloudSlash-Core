@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -64,11 +65,13 @@ func TestSigningKeyValidation(t *testing.T) {
 	if err != nil || !bytes.Equal(key, got) {
 		t.Fatal("key round trip failed", err)
 	}
-	if err := os.Chmod(path, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadSigningKey(path); err == nil {
-		t.Fatal("accepted public-readable key")
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(path, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadSigningKey(path); err == nil {
+			t.Fatal("accepted public-readable key")
+		}
 	}
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)

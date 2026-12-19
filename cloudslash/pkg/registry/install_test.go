@@ -208,11 +208,16 @@ func TestInstallAssetTarGZ(t *testing.T) {
 	}
 
 	binPath := filepath.Join(pluginDir, "cloudslash-plugin-demo")
+	if runtime.GOOS == "windows" {
+		if _, err := os.Stat(binPath); err != nil {
+			binPath += ".exe"
+		}
+	}
 	info, err := os.Stat(binPath)
 	if err != nil || info.IsDir() {
 		t.Fatalf("binary not installed at %s: %v", binPath, err)
 	}
-	if info.Mode()&0o111 == 0 {
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 		t.Fatal("binary is not executable")
 	}
 }

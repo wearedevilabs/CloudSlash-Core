@@ -21,6 +21,7 @@ func TestAuthFlow(t *testing.T) {
 	// Since TokenPath uses os.UserHomeDir(), we override HOME environment variable for macOS/Linux.
 	originalHome := os.Getenv("HOME")
 	os.Setenv("HOME", tmp)
+	os.Setenv("USERPROFILE", tmp)
 	defer os.Setenv("HOME", originalHome)
 
 	// Verify we are not initially logged in

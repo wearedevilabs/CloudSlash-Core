@@ -54,6 +54,7 @@ func TestFetchPlanVerificationKeyAndVerifyPlan(t *testing.T) {
 
 func TestCLIReviewsSignedCorePlanAndKeepsExecutionClosed(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
 	if err := auth.SaveToken(auth.AuthToken{AccessToken: "test", OrgID: "org-a", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

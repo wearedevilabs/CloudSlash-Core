@@ -26,3 +26,18 @@ func TryLock(f *os.File) error {
 func IsPrivate(info fs.FileInfo) bool {
 	return info.Mode().Perm()&0o077 == 0
 }
+
+// SyncDir flushes a directory's entries to disk so a created, renamed or
+// removed file survives a crash.
+func SyncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	d.Close()
+	return err
+}
+
+// SyncOpenDir flushes an already open directory.
+func SyncOpenDir(d *os.File) error { return d.Sync() }
