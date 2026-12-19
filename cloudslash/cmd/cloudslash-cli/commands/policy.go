@@ -7,23 +7,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"log"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/DrSkyle/cloudslash/v2/pkg/engine"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/policy"
-	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/snap"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 )
 
 var (
-	policyTestDemo  bool
 	policyTestJSON  bool
 	policyInitForce bool
 )
@@ -58,7 +52,7 @@ var policyValidateCmd = &cobra.Command{
 
 var policyTestCmd = &cobra.Command{
 	Use:   "test <rules.yaml>",
-	Short: "Compile and evaluate CEL policies against the latest scan snapshot (or --demo)",
+	Short: "Compile and evaluate CEL policies against the latest scan snapshot",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runPolicyTest,
 }
@@ -72,7 +66,6 @@ var policyLintCmd = &cobra.Command{
 
 func init() {
 	policyInitCmd.Flags().BoolVar(&policyInitForce, "force", false, "Overwrite existing ~/.cloudslash/policies/default.yaml")
-	policyTestCmd.Flags().BoolVar(&policyTestDemo, "demo", false, "Evaluate policies against the synthetic demo graph instead of ~/.cloudslash/graph.snap")
 	policyTestCmd.Flags().BoolVar(&policyTestJSON, "json", false, "Emit machine-readable JSON policy test report")
 
 	PolicyCmd.AddCommand(policyInitCmd)
@@ -155,7 +148,7 @@ func runPolicyInit(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 	fmt.Println(dim.Render("  Next steps:"))
 	fmt.Println(dim.Render("    cs policy validate " + dest))
-	fmt.Println(dim.Render("    cs policy test " + dest + " --demo"))
+	fmt.Println(dim.Render("    cs policy test " + dest))
 	fmt.Println(dim.Render("    cs policy list"))
 	return nil
 }
@@ -303,28 +296,16 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("CEL compilation failed: %w", err)
 	}
 
-	var g *graph.Graph
-	var sourceLabel string
-	if policyTestDemo {
-		demoGraph, runErr := buildSilentDemoGraph(cmd.Context())
-		if runErr != nil {
-			return runErr
-		}
-		g = demoGraph
-		sourceLabel = "Synthetic demo graph (--demo)"
-	} else {
-		home, _ := os.UserHomeDir()
-		cacheDir := filepath.Join(home, ".cloudslash")
-		loaded, meta, loadErr := snap.Load(cacheDir)
-		if loadErr != nil {
-			return fmt.Errorf("failed to load snapshot: %w", loadErr)
-		}
-		if loaded == nil {
-			return fmt.Errorf("no snapshot available — run 'cs scan' / 'cs tui' first, or pass --demo")
-		}
-		g = loaded
-		sourceLabel = fmt.Sprintf("Snapshot from %s", meta.SavedAt.Format("2006-01-02 15:04"))
+	home, _ := os.UserHomeDir()
+	cacheDir := filepath.Join(home, ".cloudslash")
+	g, meta, loadErr := snap.Load(cacheDir)
+	if loadErr != nil {
+		return fmt.Errorf("failed to load snapshot: %w", loadErr)
 	}
+	if g == nil {
+		return fmt.Errorf("no snapshot available: run 'cs scan' or 'cs tui' first")
+	}
+	sourceLabel := fmt.Sprintf("Snapshot from %s", meta.SavedAt.Format("2006-01-02 15:04"))
 
 	nodeCount := 0
 	ruleMatches := make(map[string][]string, len(rules))
@@ -476,37 +457,3 @@ func runPolicyLint(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// buildSilentDemoGraph builds the synthetic 10,730-node demo graph without
-// leaking mock/slog output onto stdout (critical for --json and MCP stdio).
-func buildSilentDemoGraph(ctx context.Context) (*graph.Graph, error) {
-	origStdout := os.Stdout
-	origLogOut := log.Writer()
-	origSlog := slog.Default()
-	if devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
-		os.Stdout = devNull
-		defer func() {
-			os.Stdout = origStdout
-			_ = devNull.Close()
-		}()
-	}
-	log.SetOutput(io.Discard)
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	defer func() {
-		log.SetOutput(origLogOut)
-		slog.SetDefault(origSlog)
-	}()
-
-	cfg := config
-	cfg.MockMode = true
-	cfg.Headless = true
-	cfg.JsonLogs = true
-	e, err := engine.New(ctx, engine.WithConfig(cfg), engine.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize demo graph: %w", err)
-	}
-	_, g, _, runErr := e.Run(ctx)
-	if runErr != nil && runErr != engine.ErrPartialResult {
-		return nil, fmt.Errorf("demo graph build failed: %w", runErr)
-	}
-	return g, nil
-}

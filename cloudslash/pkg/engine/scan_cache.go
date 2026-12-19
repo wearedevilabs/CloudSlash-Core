@@ -152,13 +152,10 @@ func (c *memoryScanCache) ListReports(ctx context.Context, limit, offset int) ([
 
 // CalculateConfigHash generates a hash of the scan configuration.
 // This is used as the key for storing and retrieving scan results.
-func CalculateConfigHash(region string, rulesFile string, failOn string, mockMode bool) string {
+func CalculateConfigHash(region string, rulesFile string, failOn string) string {
 	h := sha256.New()
 	h.Write([]byte(region))
 	h.Write([]byte(rulesFile))
 	h.Write([]byte(failOn))
-	if mockMode {
-		h.Write([]byte("mock"))
-	}
 	return fmt.Sprintf("%x", h.Sum(nil))
 }

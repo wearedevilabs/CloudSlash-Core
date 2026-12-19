@@ -24,22 +24,13 @@ func TestCalculateConfigHash(t *testing.T) {
 			region:   "us-west-2",
 			rules:    "rules.yaml",
 			failOn:   "critical",
-			mock:     false,
 			expected: "91c9a5f8e0b7c2d5ff5e1d9a...",
-		},
-		{
-			name:     "mock config",
-			region:   "us-west-2",
-			rules:    "",
-			failOn:   "none",
-			mock:     true,
-			expected: "23bc3a6f9d8e4f1a0...",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CalculateConfigHash(tt.region, tt.rules, tt.failOn, tt.mock)
+			got := CalculateConfigHash(tt.region, tt.rules, tt.failOn)
 			if len(got) != 64 {
 				t.Errorf("Expected hash length 64, got %d", len(got))
 			}
@@ -105,7 +96,7 @@ func TestBadgerScanCache(t *testing.T) {
 		Findings: []Finding{},
 	}
 
-	hash := CalculateConfigHash("us-west-2", "rules.yaml", "critical", false)
+	hash := CalculateConfigHash("us-west-2", "rules.yaml", "critical")
 	now := time.Now()
 
 	// Test StoreReport

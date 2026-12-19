@@ -175,14 +175,14 @@ func (d Dashboard) renderZeroState(h int) string {
 
 	case d.scanErr != "":
 		headline := th.Style(th.BgCanvas).Foreground(th.StatusBlock).Bold(true).Render(g.Block + " Scan failed: " + theme.Sanitize(d.scanErr))
-		guidance := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [r] to retry, [D] for Demo Sandbox, or [7] to inspect plugins.")
+		guidance := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [r] to retry, or [7] to inspect plugins.")
 		card := lipgloss.JoinVertical(lipgloss.Center, headline, guidance)
 		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, card,
 			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
 
 	default:
 		headline := th.Style(th.BgCanvas).Foreground(th.TextSecondary).Bold(true).Render(g.Offline + " No infrastructure snapshot loaded")
-		guidance := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Press [7] to install plugins, [D] for Demo Sandbox, or [r] to run a read-only scan.")
+		guidance := th.Style(th.BgCanvas).Foreground(th.TextMuted).Render("Press [7] to install plugins, or [r] to run a read-only scan.")
 		card := lipgloss.JoinVertical(lipgloss.Center, headline, guidance)
 		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, card,
 			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))
@@ -205,26 +205,24 @@ func (d Dashboard) renderNoPluginsCard(h int) string {
 			subStyle.Render(fmt.Sprintf("You have %d plugin(s) in ~/.cloudslash/plugins, all currently inactive.", len(d.pluginRows))),
 			"",
 			keyStyle.Render("[7]")+"  "+descStyle.Render("Open Plugins — press Space or Enter to activate a plugin"),
-			keyStyle.Render("[D]")+"  "+descStyle.Render("Explore the 10,730-node synthetic Demo Sandbox (offline)"),
 			keyStyle.Render("[r]")+"  "+descStyle.Render("Rescan infrastructure once a plugin is active"),
 		)
 	} else {
 		lines = append(lines,
 			th.Style(th.BgSurface).Foreground(th.AccentPrimary).Bold(true).Render(g.Focus+" CLOUDSLASH HORIZON")+mutedStyle.Render("  ·  SDK-FREE CORE"),
-			subStyle.Render("No provider plugins installed yet. Install a plugin to scan real clouds, or try the sandbox:"),
+			subStyle.Render("No provider plugins installed yet. Install a plugin to scan your cloud (read-only):"),
 			"",
 			keyStyle.Render("[7]")+"  "+descStyle.Render("Browse & install plugins from Live Registry (AWS, GCP, Azure, GitHub, K8s...)"),
-			keyStyle.Render("[D]")+"  "+descStyle.Render("Launch the 10,730-node Demo Sandbox (offline, zero credentials needed)"),
 			keyStyle.Render("[r]")+"  "+descStyle.Render("Run a read-only scan after installing a plugin"),
 			"",
-			mutedStyle.Render("CLI quickstart:  cs plugin install aws  ·  cs plugin create <name>  ·  cs tui --demo"),
+			mutedStyle.Render("CLI quickstart:  cs plugin install aws  ·  cs plugin create <name>"),
 		)
 	}
 
 	if h < 12 || d.w < 54 {
 		compact := lipgloss.JoinVertical(lipgloss.Center,
 			th.Style(th.BgCanvas).Foreground(th.AccentPrimary).Bold(true).Render(g.Focus+" No active provider plugins"),
-			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [7] to install plugins, [D] for Demo Sandbox, or [r] to rescan."),
+			th.Style(th.BgCanvas).Foreground(th.TextSecondary).Render("Press [7] to install plugins, or [r] to rescan."),
 		)
 		return lipgloss.Place(d.w, h, lipgloss.Center, lipgloss.Center, compact,
 			lipgloss.WithWhitespaceStyle(th.Style(th.BgCanvas)))

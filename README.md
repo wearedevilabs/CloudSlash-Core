@@ -56,7 +56,7 @@ Most "unused resource" tools hand you a list and leave the risky part to you. Cl
 ```bash
 brew install drskyle/tap/cloudslash
 cs plugin install aws && cs scan   # read-only; finds idle resources and estimates monthly savings
-cs tui --demo    # no cloud account needed: explore the interface on sample data
+cs tui             # explore the same findings in the terminal cockpit
 ```
 
 ### What works today
@@ -127,12 +127,6 @@ Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
 Watch the [CloudSlash AWS demo on YouTube](https://youtu.be/J-7FGFS6YVE?si=kZ1HeLVA94TiOexC) to see how to find unused resources, check what depends on them, and roll back changes.
 
-Explore the 7-tab terminal cockpit immediately offline with the 10,730-node synthetic graph:
-
-```bash
-cs tui --demo
-```
-
 Scan real infrastructure locally:
 
 ```bash
@@ -181,7 +175,7 @@ cs mcp config
 | `cloudslash_compile_plan` | Compile a reviewable S.A.U. remediation plan JSON (human confirms via `cs remediate`) |
 | `cloudslash_list_plugins` | Inspect installed plugins (active/inactive) and loaded policy packs |
 
-Want to test `cs mcp` before connecting any live infrastructure? Run `cs mcp --demo`!
+`cs mcp` serves the snapshot saved by your last `cs scan` or `cs tui` run, so run one of those first.
 
 ## Real CEL Policy Engine (`cs policy`)
 
@@ -191,7 +185,7 @@ Policies in `~/.cloudslash/policies/*.yaml` (plus installed packs and `--rules <
 cs policy init                                      # Create starter CEL policy pack (~/.cloudslash/policies/default.yaml)
 cs policy list                                      # List all active policy files & compiled CEL rules
 cs policy validate ~/.cloudslash/policies/default.yaml
-cs policy test ~/.cloudslash/policies/default.yaml --demo
+cs policy test ~/.cloudslash/policies/default.yaml        # evaluate against your latest scan snapshot
 ```
 
 Starter packs for `aws-waste`, `aws-modernization`, `cost-guardrails`, `dev-cleanup`, and `soc2-compliance` live in [`cloudslash-registry/policies/`](cloudslash-registry/policies).
@@ -213,7 +207,7 @@ cs revert --plan <plan_id>
 cs revert --last
 ```
 
-Inside `cs tui`, open **Tab 6 (`Plans & Rollback`)** and press `h` to switch to **`[D] Rollback Capsules`** — press `u` to revert a single resource, `v` to revert an entire plan in reverse LIFO order, `l` to undo the last intervention, or `r` for a dry-run preflight check (also works safely in `cs tui --demo`).
+Inside `cs tui`, open **Tab 6 (`Plans & Rollback`)** and press `h` to switch to **`[D] Rollback Capsules`** — press `u` to revert a single resource, `v` to revert an entire plan in reverse LIFO order, `l` to undo the last intervention, or `r` for a dry-run preflight check.
 
 ## Build & Publish a Plugin in 60 Seconds (Human & AI-Ready)
 

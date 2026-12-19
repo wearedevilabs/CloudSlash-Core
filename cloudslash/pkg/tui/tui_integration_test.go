@@ -216,11 +216,9 @@ func TestPluginsInstallInputConfirmAndOutdatedRender(t *testing.T) {
 	}
 }
 
-func TestAsyncScannerDemoToggleAndStatusAutoClear(t *testing.T) {
+func TestAsyncScannerAndStatusAutoClear(t *testing.T) {
 	g := buildTestGraph(t)
-	calledDemo := false
-	d := *NewDashboardWithScanner(false, func(ctx context.Context, demo bool) (*graph.Graph, error) {
-		calledDemo = demo
+	d := *NewDashboardWithScanner(func(ctx context.Context) (*graph.Graph, error) {
 		return g, nil
 	})
 	d.w, d.h = 120, 30
@@ -229,7 +227,7 @@ func TestAsyncScannerDemoToggleAndStatusAutoClear(t *testing.T) {
 		t.Fatal("expected scanning spinner screen before scan completes")
 	}
 
-	m, _ := d.Update(scanCompletedMsg{graph: g, demo: false})
+	m, _ := d.Update(scanCompletedMsg{graph: g})
 	d = m.(Dashboard)
 	if d.scanning || d.total != 2 {
 		t.Fatalf("scanCompletedMsg did not hydrate dashboard: scanning=%v total=%d", d.scanning, d.total)
@@ -245,13 +243,12 @@ func TestAsyncScannerDemoToggleAndStatusAutoClear(t *testing.T) {
 		t.Fatalf("statusMsg did not clear on statusClearMsg: %q", d.statusMsg)
 	}
 
-	// Pressing 'D' triggers demo toggle scan.
-	m, cmd := d.Update(tea.KeyPressMsg{Code: 'D', Text: "D"})
+	// Pressing 'r' rescans.
+	m, cmd := d.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	d = m.(Dashboard)
 	if !d.scanning || cmd == nil {
-		t.Fatal("pressing D did not initiate async demo toggle scan")
+		t.Fatal("pressing r did not initiate an async rescan")
 	}
-	_ = calledDemo
 }
 
 func TestZeroStateIsProviderAgnostic(t *testing.T) {
@@ -394,7 +391,7 @@ func TestCockpitCompactASCIIGroupingAndSAUModal(t *testing.T) {
 }
 
 func TestNoPluginsOnboardingAndEmptyStates(t *testing.T) {
-	d := *NewDashboardWithScanner(false, nil)
+	d := *NewDashboardWithScanner(nil)
 	d.w, d.h = 120, 32
 	d.pluginLoaded = true
 	d.pluginRows = nil
@@ -406,7 +403,7 @@ func TestNoPluginsOnboardingAndEmptyStates(t *testing.T) {
 	if strings.Contains(v1, "Scan failed") {
 		t.Fatalf("Mode 1 should show welcoming onboarding card, not 'Scan failed':\n%s", v1)
 	}
-	if !strings.Contains(v1, "CLOUDSLASH HORIZON") || !strings.Contains(v1, "Live Registry") || !strings.Contains(v1, "Demo Sandbox") {
+	if !strings.Contains(v1, "CLOUDSLASH HORIZON") || !strings.Contains(v1, "Live Registry") {
 		t.Fatalf("Mode 1 missing onboarding guidance:\n%s", v1)
 	}
 

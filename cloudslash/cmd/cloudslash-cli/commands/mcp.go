@@ -28,8 +28,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var mcpDemoFlag bool
-
 // McpCmd exposes CloudSlash Core's local infrastructure graph, blast-radius
 // analysis, CEL policy engine, and S.A.U. plan compiler as a local read-only
 // Model Context Protocol (MCP) server over stdio for AI coding agents.
@@ -54,7 +52,6 @@ var mcpConfigCmd = &cobra.Command{
 }
 
 func init() {
-	McpCmd.Flags().BoolVar(&mcpDemoFlag, "demo", false, "Serve the 10,730-node synthetic demo graph instead of ~/.cloudslash/graph.snap")
 	McpCmd.AddCommand(mcpConfigCmd)
 }
 
@@ -77,7 +74,7 @@ func runMCPConfig(cmd *cobra.Command, args []string) {
 
 	fmt.Println(accent.Render("1. Claude Code (one command):"))
 	fmt.Printf("   claude mcp add cloudslash -- %s mcp\n", bin)
-	fmt.Printf("   %s\n\n", dim.Render("# Or try against the 10,730-node sandbox: claude mcp add cloudslash-demo -- cs mcp --demo"))
+	fmt.Println()
 
 	fmt.Println(accent.Render("2. Cursor / Windsurf / Antigravity / Claude Desktop (mcp.json):"))
 	fmt.Printf(`   {
@@ -117,35 +114,23 @@ type mcpRPCError struct {
 }
 
 type mcpServer struct {
-	demoMode  bool
 	cacheDir  string
-	demoGraph *graph.Graph
 	loadGraph func(ctx context.Context) (*graph.Graph, *snap.Metadata, error)
 }
 
-func newMCPServer(demo bool, cacheDir string) *mcpServer {
-	s := &mcpServer{demoMode: demo, cacheDir: cacheDir}
+func newMCPServer(cacheDir string) *mcpServer {
+	s := &mcpServer{cacheDir: cacheDir}
 	s.loadGraph = s.defaultLoadGraph
 	return s
 }
 
 func (s *mcpServer) defaultLoadGraph(ctx context.Context) (*graph.Graph, *snap.Metadata, error) {
-	if s.demoMode {
-		if s.demoGraph == nil {
-			g, err := buildSilentDemoGraph(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			s.demoGraph = g
-		}
-		return s.demoGraph, &snap.Metadata{SavedAt: time.Now().UTC()}, nil
-	}
 	g, meta, err := snap.Load(s.cacheDir)
 	if err != nil {
 		return nil, nil, err
 	}
 	if g == nil {
-		return nil, nil, fmt.Errorf("no local snapshot found in %s — run 'cs scan' or 'cs tui' first, or start with 'cs mcp --demo'", s.cacheDir)
+		return nil, nil, fmt.Errorf("no local snapshot found in %s — run 'cs scan' or 'cs tui' first", s.cacheDir)
 	}
 	return g, meta, nil
 }
@@ -159,7 +144,7 @@ func runMCPServer(cmd *cobra.Command, args []string) error {
 	defer func() { os.Stdout = rpcOut }()
 
 	home, _ := os.UserHomeDir()
-	srv := newMCPServer(mcpDemoFlag, filepath.Join(home, ".cloudslash"))
+	srv := newMCPServer(filepath.Join(home, ".cloudslash"))
 	return srv.serve(cmd.Context(), os.Stdin, rpcOut)
 }
 
@@ -397,7 +382,7 @@ func (s *mcpServer) toolGraphSummary(ctx context.Context) (any, error) {
 		savedAt = meta.SavedAt.UTC().Format(time.RFC3339)
 	}
 	return map[string]any{
-		"mode":                    map[bool]string{true: "demo", false: "local_snapshot"}[s.demoMode],
+		"mode":                    "local_snapshot",
 		"snapshot_saved_at":       savedAt,
 		"node_count":              nodeCount,
 		"edge_count":              edgeCount,
@@ -673,7 +658,7 @@ func (s *mcpServer) toolCompilePlan(ctx context.Context, args map[string]any) (a
 	}
 
 	savedPath := ""
-	if boolArg(args, "save") && !s.demoMode {
+	if boolArg(args, "save") {
 		plansDir := filepath.Join(s.cacheDir, "plans")
 		if mkErr := os.MkdirAll(plansDir, 0o755); mkErr == nil {
 			outPath := filepath.Join(plansDir, fmt.Sprintf("mcp-plan-%s.json", time.Now().UTC().Format("20060102-150405")))

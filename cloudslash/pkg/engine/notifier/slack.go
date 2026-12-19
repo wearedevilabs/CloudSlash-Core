@@ -52,7 +52,7 @@ func (s *SlackClient) SendAnalysisReport(summary SlackSummary) error {
 	return s.send(s.constructPayload(summary))
 }
 
-// SendMessage sends a plain-text message (used by mock/chaos mode).
+// SendMessage sends a plain-text message.
 func (s *SlackClient) SendMessage(text string) error {
 	return s.send(map[string]interface{}{
 		"text": text,
