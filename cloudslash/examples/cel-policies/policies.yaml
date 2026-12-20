@@ -1,7 +1,7 @@
 # CloudSlash CEL Cost Governance Policies
 # Expressive rules evaluated dynamically via Google Common Expression Language (CEL)
 
-policies:
+rules:
   - id: "enforce-owner-tag"
     description: "Every cloud resource must have a valid Owner tag"
     target_kinds:
