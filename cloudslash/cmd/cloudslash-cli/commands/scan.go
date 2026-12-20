@@ -177,6 +177,11 @@ func runScan(cmd *cobra.Command, args []string) {
 			os.Exit(1)
 		}
 		g = planGraph
+		// A plan has no live scan, so policies are the only thing that can flag it.
+		if polErr := engine.ApplyPolicies(ctx, config.RulesFile, g); polErr != nil {
+			fmt.Fprintf(os.Stderr, "Failed to evaluate policies: %v\n", polErr)
+			os.Exit(1)
+		}
 		logger.Info("Plan-based scan: analyzing resource changes only", "plan", scanPlanFile)
 	} else {
 		_, fullGraph, _, runErr := e.Run(ctx)

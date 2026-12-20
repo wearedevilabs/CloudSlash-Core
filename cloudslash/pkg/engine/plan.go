@@ -85,8 +85,13 @@ func BuildGraphFromPlanFile(path string) (*graph.Graph, error) {
 		}
 
 		nodeCRN := crn.New(provider, "unknown", "terraform", resourceType, "", id)
-		_ = g.AddNode(nodeCRN, props)
+		if err := g.AddNode(nodeCRN, props); err != nil {
+			return nil, fmt.Errorf("add %s to graph: %w", r.Address, err)
+		}
 	}
+	// AddNode only queues the node. Wait for the queue to drain so callers can
+	// read the graph straight away; without this the scan saw zero resources.
+	g.Sync()
 	return g, nil
 }
 

@@ -944,3 +944,10 @@ func (e *Engine) preflightPlugin(ctx context.Context, provider shared.Provider) 
 	}
 	return nil
 }
+
+// ApplyPolicies evaluates the active CEL policies (the --rules file, installed
+// packs and ~/.cloudslash/policies) against a graph that did not come from a
+// live scan, such as one built from a Terraform plan.
+func ApplyPolicies(ctx context.Context, rulesFile string, g *graph.Graph) error {
+	return runPolicyEngine(ctx, rulesFile, g)
+}
