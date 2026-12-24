@@ -180,6 +180,211 @@ func renderPluginKitFiles(opts pluginScaffoldOptions, outputDir string) ([]strin
 	return written, nil
 }
 
+func normalizePluginLang(raw string) (string, error) {
+	lang := strings.ToLower(strings.TrimSpace(raw))
+	if lang == "" {
+		return "go", nil
+	}
+	switch lang {
+	case "go", "python", "node", "bash":
+		return lang, nil
+	default:
+		return "", fmt.Errorf("unsupported --lang %q (expected one of: go, python, node, bash)", raw)
+	}
+}
+
+func renderScriptPluginFiles(opts pluginScaffoldOptions, lang, outputDir string) ([]string, error) {
+	var scriptName, scriptBody, runHint string
+	envPrefix := strings.ToUpper(strings.ReplaceAll(opts.NameLower, "-", "_"))
+
+	switch lang {
+	case "python":
+		scriptName = "scan.py"
+		runHint = "python3 scan.py | jq ."
+		scriptBody = fmt.Sprintf(`#!/usr/bin/env python3
+"""Read-only CloudSlash script plugin for %s."""
+import json
+import os
+import sys
+
+
+def main() -> None:
+    # Plugin config keys arrive as CLOUDSLASH_<UPPERCASE_KEY> env vars.
+    # Replace this sample payload with real API calls; send logs to stderr.
+    account = os.environ.get("CLOUDSLASH_ACCOUNT", "local")
+    _token = os.environ.get("CLOUDSLASH_%s_TOKEN", "")
+    if not _token:
+        print("tip: set CLOUDSLASH_%s_TOKEN for live API discovery", file=sys.stderr)
+
+    payload = {
+        "provider": %q,
+        "account": account,
+        "resources": [
+            {
+                "id": "example-resource-1",
+                "type": "instance",
+                "service": "compute",
+                "region": "us-east-1",
+                "cost_monthly": 0,
+                "tags": {"env": "dev"},
+                "properties": {
+                    "state": "running",
+                    "source_note": "starter sample — replace with real API data",
+                },
+            }
+        ],
+    }
+    print(json.dumps(payload, indent=2))
+
+
+if __name__ == "__main__":
+    main()
+`, opts.Name, envPrefix, envPrefix, opts.NameLower)
+	case "node":
+		scriptName = "scan.js"
+		runHint = "node scan.js | jq ."
+		scriptBody = fmt.Sprintf(`#!/usr/bin/env node
+// Read-only CloudSlash script plugin for %s.
+// Plugin config keys arrive as CLOUDSLASH_<UPPERCASE_KEY> env vars.
+// Send diagnostics to stderr so stdout remains a single JSON object.
+
+const account = process.env.CLOUDSLASH_ACCOUNT || "local";
+const token = process.env.CLOUDSLASH_%s_TOKEN || "";
+if (!token) {
+  console.error("tip: set CLOUDSLASH_%s_TOKEN for live API discovery");
+}
+
+const payload = {
+  provider: %q,
+  account,
+  resources: [
+    {
+      id: "example-resource-1",
+      type: "instance",
+      service: "compute",
+      region: "us-east-1",
+      cost_monthly: 0,
+      tags: { env: "dev" },
+      properties: {
+        state: "running",
+        source_note: "starter sample — replace with real API data",
+      },
+    },
+  ],
+};
+
+console.log(JSON.stringify(payload, null, 2));
+`, opts.Name, envPrefix, envPrefix, opts.NameLower)
+	case "bash":
+		scriptName = "scan.sh"
+		runHint = "bash scan.sh | jq ."
+		scriptBody = fmt.Sprintf(`#!/usr/bin/env bash
+# Read-only CloudSlash script plugin for %s.
+# Plugin config keys arrive as CLOUDSLASH_<UPPERCASE_KEY> env vars.
+# Send diagnostics to stderr so stdout remains a single JSON object.
+set -euo pipefail
+
+account="${CLOUDSLASH_ACCOUNT:-local}"
+if [[ -z "${CLOUDSLASH_%s_TOKEN:-}" ]]; then
+  echo "tip: set CLOUDSLASH_%s_TOKEN for live API discovery" >&2
+fi
+
+cat <<EOF
+{
+  "provider": "%s",
+  "account": "${account}",
+  "resources": [
+    {
+      "id": "example-resource-1",
+      "type": "instance",
+      "service": "compute",
+      "region": "us-east-1",
+      "cost_monthly": 0,
+      "tags": {"env": "dev"},
+      "properties": {
+        "state": "running",
+        "source_note": "starter sample — replace with real API data"
+      }
+    }
+  ]
+}
+EOF
+`, opts.Name, envPrefix, envPrefix, opts.NameLower)
+	default:
+		return nil, fmt.Errorf("unsupported script language %q", lang)
+	}
+
+	manifestYAML := fmt.Sprintf(`name: %q
+version: "0.1.0"
+description: %q
+author: %q
+license: "Apache-2.0"
+provider: %q
+capabilities:
+  - "discovery"
+tags:
+  - %q
+  - %q
+`, opts.RepoName, opts.Description, opts.Author, opts.NameLower, opts.NameLower, opts.Category)
+
+	readmeMD := fmt.Sprintf(`# %s
+
+Read-only CloudSlash script plugin for **%s** (%s runtime, Apache-2.0).
+
+## Contract
+
+The plugin prints a single JSON object to stdout matching the CloudSlash
+`+"`runtime/script`"+` contract and exits `+"`0`"+`. Diagnostics go to stderr.
+Config values passed via CloudSlash arrive as `+"`CLOUDSLASH_<UPPERCASE_KEY>`"+`
+environment variables (for example `+"`CLOUDSLASH_%s_TOKEN`"+`).
+
+## Validate & Test Locally
+
+`+"```bash"+`
+# Validate manifest and execute %s against the runtime schema
+cs plugin validate .
+
+# Run directly and inspect JSON output
+%s
+
+# Test with custom environment variables
+cs plugin validate . --env CLOUDSLASH_%s_TOKEN=example --env CLOUDSLASH_ACCOUNT=sandbox
+`+"```"+`
+
+## Install Locally
+
+Copy this directory alongside the `+"`cloudslash-plugin-script`"+` binary (named
+`+"`%s`"+`) into `+"`~/.cloudslash/plugins/%s/`"+`, then run:
+
+`+"```bash"+`
+cs scan --allow-unsigned
+`+"```"+`
+
+Replace the starter resource in `+"`%s`"+` with real API discovery and real pricing
+(leave `+"`cost_monthly: 0`"+` when pricing is not backed by API data).
+`, opts.RepoName, opts.Name, lang, envPrefix, scriptName, runHint, envPrefix, opts.RepoName, opts.NameLower, scriptName)
+
+	files := []struct {
+		name    string
+		content string
+		mode    os.FileMode
+	}{
+		{name: "manifest.yaml", content: manifestYAML, mode: 0o644},
+		{name: scriptName, content: scriptBody, mode: 0o755},
+		{name: "README.md", content: readmeMD, mode: 0o644},
+	}
+
+	var written []string
+	for _, f := range files {
+		dest := filepath.Join(outputDir, f.name)
+		if err := os.WriteFile(dest, []byte(f.content), f.mode); err != nil {
+			return nil, fmt.Errorf("renderScriptPluginFiles: write %s: %w", dest, err)
+		}
+		written = append(written, f.name)
+	}
+	return written, nil
+}
+
 // pluginStarterMainTmpl streams 2 realistic starter nodes + 1 waste finding + 1 edge
 // so developers can immediately run `cs plugin dev && cs tui --allow-unsigned` and see
 // their plugin live before swapping in their real API client.
