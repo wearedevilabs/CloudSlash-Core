@@ -71,7 +71,7 @@ func runTUI(cmd *cobra.Command) {
 		return g, nil
 	}
 
-	// Isolate Go logger, slog, os.Stdout, and os.Stderr so engine/mock/plugin
+	// Isolate Go logger, slog, os.Stdout, and os.Stderr so engine/plugin
 	// output never leaks onto the Bubble Tea alt-screen.
 	var logSink *os.File
 	if home, err := os.UserHomeDir(); err == nil {
