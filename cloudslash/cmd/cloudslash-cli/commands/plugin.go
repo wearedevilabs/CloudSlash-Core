@@ -142,7 +142,7 @@ peer-to-peer (github:owner/repo) plugins re-fetch their manifest from GitHub.`,
 
 func initPluginSection_0() {
 	pluginSearchCmd.Flags().StringVar(&registryTypeFilter, "type", "", "Filter by type: plugin or policy")
-	pluginCreateCmd.Flags().StringVar(&pluginLangFlag, "lang", "go", "Starter kit language runtime: go, python, ts, or wasm")
+	pluginCreateCmd.Flags().StringVar(&pluginLangFlag, "lang", "go", "Starter kit language runtime: go, python, node, or bash")
 	pluginCreateCmd.Flags().BoolVar(&pluginAIFlag, "ai", false, "Force interactive plugin scaffolding wizard")
 	pluginCreateCmd.Flags().BoolVarP(&pluginYesFlag, "yes", "y", false, "Skip interactive prompts and use defaults")
 	pluginCreateCmd.Flags().BoolVar(&pluginStarterFlag, "starter", false, "Include a runnable sample Scan() that streams 2 starter resources + 1 waste finding")
@@ -168,6 +168,10 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 	if !regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`).MatchString(name) {
 		return fmt.Errorf("plugin name must use lowercase letters, numbers, and hyphens")
 	}
+	lang, err := normalizePluginLang(pluginLangFlag)
+	if err != nil {
+		return err
+	}
 	pluginName := "cloudslash-plugin-" + name
 	displayName := strings.ToUpper(name[:1]) + name[1:]
 
@@ -190,7 +194,7 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 	openTarget := strings.ToLower(strings.TrimSpace(pluginOpenFlag))
 
 	// Interactive click-click wizard when attached to a real terminal (unless -y/--yes).
-	useWizard := (isInteractiveTerminal() && !pluginYesFlag) || pluginAIFlag
+	useWizard := lang == "go" && ((isInteractiveTerminal() && !pluginYesFlag) || pluginAIFlag)
 	if useWizard {
 		starterMode := "starter"
 		if cmd.Flags().Changed("starter") && !pluginStarterFlag {
@@ -275,6 +279,30 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 	dir := pluginName
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
+	}
+
+	if lang != "go" {
+		scriptFiles, err := renderScriptPluginFiles(opts, lang, dir)
+		if err != nil {
+			return err
+		}
+		for _, f := range scriptFiles {
+			fmt.Printf("  %s %s\n", ok.Render("✓"), f)
+		}
+		absDir, _ := filepath.Abs(dir)
+		fmt.Println()
+		fmt.Println(ok.Render("  Script plugin scaffolded (" + lang + "): " + absDir))
+		if openTarget != "" && openTarget != "none" {
+			if openErr := openPluginDirectory(absDir, openTarget); openErr == nil {
+				fmt.Printf("  %s Opened folder (%s)\n", ok.Render("✓"), openTarget)
+			}
+		}
+		fmt.Println()
+		fmt.Println(accent.Render("  Commands:"))
+		fmt.Println(dim.Render("    cd " + dir))
+		fmt.Println(dim.Render("    cs plugin validate .               # validate manifest & run script schema check"))
+		fmt.Println(dim.Render("    cs scan --allow-unsigned           # after placing alongside cloudslash-plugin-script"))
+		return nil
 	}
 
 	kitFiles, err := renderPluginKitFiles(opts, dir)
@@ -1480,6 +1508,7 @@ Examples:
 func initPluginSection_2() {
 	PluginCmd.AddCommand(pluginStatusCmd)
 	PluginCmd.AddCommand(pluginVerifyCmd)
+	PluginCmd.AddCommand(pluginValidateCmd)
 }
 
 func runPluginStatus(cmd *cobra.Command, args []string) error {

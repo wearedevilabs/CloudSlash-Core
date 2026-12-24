@@ -17,6 +17,14 @@ import (
 	"strings"
 )
 
+// DefaultRegistryPublicKey can be overridden at build time via ldflags:
+//
+//	-ldflags "-X github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin.DefaultRegistryPublicKey=<base64-ed25519-pubkey>"
+//
+// TODO: Paste the production base64-encoded Ed25519 registry public key once generated.
+// Leave empty by default so existing tests and unsigned .lock.json verification remain unchanged.
+var DefaultRegistryPublicKey = ""
+
 // Function variables for testing purposes
 var (
 	loadManifestFunc func(string) (*PluginManifest, error)
@@ -24,7 +32,7 @@ var (
 )
 
 // VerifyPluginBinary verifies the Ed25519 signature of a plugin manifest.
-// It checks the signature against the pinned public key from environment or cache.
+// It checks the signature against the pinned public key from environment or build-time default.
 // Returns nil only when the manifest signature can be verified.
 func VerifyPluginBinary(path string) error {
 	logger := slog.Default().With("component", "plugin.verify")
@@ -48,7 +56,8 @@ func VerifyPluginBinary(path string) error {
 	// (.lock.json with matching binary + manifest SHA-256 digests, when no
 	// pinned Ed25519 public key is enforced) or the explicit --allow-unsigned flag.
 	if manifest.Signature == "" {
-		if strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY")) == "" {
+		if strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY")) == "" &&
+			strings.TrimSpace(DefaultRegistryPublicKey) == "" {
 			if err := verifyLockFileIntegrity(path, pluginDir); err == nil {
 				logger.Debug("Plugin verified via registry install lockfile SHA-256", "name", manifest.Name, "version", manifest.Version)
 				return nil
@@ -108,9 +117,13 @@ func verifyOfflineMode(path string, manifest *PluginManifest, logger *slog.Logge
 	return nil
 }
 
-// getPinnedPublicKey retrieves the pinned public key from environment variables
+// getPinnedPublicKey retrieves the pinned public key from the environment
+// variable, falling back to the build-time DefaultRegistryPublicKey.
 func getPinnedPublicKey() (ed25519.PublicKey, bool) {
 	b64 := strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY"))
+	if b64 == "" {
+		b64 = strings.TrimSpace(DefaultRegistryPublicKey)
+	}
 	if b64 == "" {
 		return nil, false
 	}
