@@ -82,6 +82,7 @@ func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 		SupportedRegions []string              `yaml:"supported_regions"`
 		Auth             *sdkmanifest.AuthSpec `yaml:"auth"`
 		Settings         []sdkmanifest.Setting `yaml:"settings"`
+		Signature        string                `yaml:"signature"`
 	}
 	if err := yaml.Unmarshal(data, &y); err != nil {
 		return nil, fmt.Errorf("parse manifest.yaml: %w", err)
@@ -92,6 +93,7 @@ func parseLegacyYAML(data []byte) (*PluginManifest, error) {
 	pm := &PluginManifest{
 		Name: y.Name, Version: y.Version, Type: "scanner", Author: y.Author,
 		License: y.License, Description: y.Description, Auth: y.Auth, Settings: y.Settings,
+		Signature: y.Signature,
 	}
 	switch pv := y.Provider.(type) {
 	case string:

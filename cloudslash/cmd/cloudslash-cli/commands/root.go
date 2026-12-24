@@ -127,6 +127,8 @@ func init() {
 	rootCmd.AddCommand(WatchCmd)
 	rootCmd.AddCommand(DriftCmd)
 	rootCmd.AddCommand(McpCmd)
+	rootCmd.AddCommand(AskCmd)
+	rootCmd.AddCommand(AICmd)
 	rootCmd.AddCommand(VersionCmd)
 	rootCmd.SetVersionTemplate(version.Formatted() + "\n")
 }
@@ -182,7 +184,7 @@ func renderFutureGlassHelp(cmd *cobra.Command) {
 				label string
 				names []string
 			}{
-				{"Core Workflow", []string{"tui", "scan", "plan", "remediate", "revert", "policy", "mcp"}},
+				{"Core Workflow", []string{"tui", "scan", "plan", "remediate", "revert", "policy", "mcp", "ask", "ai"}},
 				{"Plugins & Environment", []string{"plugin", "init", "doctor", "permissions", "config", "upgrade"}},
 				{"Reporting & Sync", []string{"diff", "drift", "audit", "chargeback", "history", "status", "trend", "watch", "login", "logout", "sync", "version"}},
 			}

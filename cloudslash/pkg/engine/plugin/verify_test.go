@@ -172,6 +172,71 @@ func TestVerifyPluginBinary_ManifestV2RoundTrip(t *testing.T) {
 	}
 }
 
+func TestVerifyPluginBinary_LegacyYAMLRoundTrip(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsignedYAML := `name: "cloudslash-plugin-demo"
+version: "0.1.0"
+description: "Demo script plugin"
+author: "CloudSlash Contributors"
+license: "Apache-2.0"
+provider: "demo"
+capabilities:
+  - "discovery"
+settings:
+  - key: "api_url"
+    description: "API base URL"
+    env: "CLOUDSLASH_API_URL"
+    required: true
+`
+	pm, err := parseLegacyYAML([]byte(unsignedYAML))
+	if err != nil {
+		t.Fatalf("parseLegacyYAML unsigned: %v", err)
+	}
+	if pm.Signature != "" {
+		t.Fatalf("expected empty signature on unsigned YAML, got %q", pm.Signature)
+	}
+	canonical, err := manifestCanonical(pm)
+	if err != nil {
+		t.Fatalf("manifestCanonical: %v", err)
+	}
+	sigB64 := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, canonical))
+
+	signedYAML := unsignedYAML + `signature: "` + sigB64 + `"` + "\n"
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "manifest.yaml")
+	if err := os.WriteFile(manifestPath, []byte(signedYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Valid YAML signature passes with pinned public key.
+	t.Setenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY", base64.StdEncoding.EncodeToString(pub))
+	if err := VerifyPluginBinary(dir); err != nil {
+		t.Fatalf("VerifyPluginBinary rejected valid signed manifest.yaml: %v", err)
+	}
+
+	// Tampering any signed field must fail verification.
+	tampered := strings.Replace(signedYAML, "Demo script plugin", "Tampered plugin", 1)
+	if err := os.WriteFile(manifestPath, []byte(tampered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPluginBinary(dir); err == nil {
+		t.Fatal("VerifyPluginBinary accepted tampered manifest.yaml")
+	}
+
+	// Unsigned manifest.yaml still fails closed when no lockfile exists.
+	unsignedDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(unsignedDir, "manifest.yaml"), []byte(unsignedYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY", "")
+	if err := VerifyPluginBinary(unsignedDir); err == nil {
+		t.Fatal("VerifyPluginBinary accepted unsigned manifest.yaml")
+	}
+}
+
 func TestVerifyPluginBinary_NoSignatureRejected(t *testing.T) {
 	manifest := createTestManifest(t)
 	pluginDir := createTestPluginDir(t, manifest)

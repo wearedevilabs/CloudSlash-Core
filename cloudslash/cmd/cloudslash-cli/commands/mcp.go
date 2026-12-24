@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -51,7 +53,10 @@ var mcpConfigCmd = &cobra.Command{
 	Run:   runMCPConfig,
 }
 
+var mcpHTTPAddr string
+
 func init() {
+	McpCmd.Flags().StringVar(&mcpHTTPAddr, "http", "", "Serve streamable HTTP MCP JSON-RPC on a loopback address (e.g. :8765 binds to 127.0.0.1:8765); defaults to stdio")
 	McpCmd.AddCommand(mcpConfigCmd)
 }
 
@@ -69,14 +74,14 @@ func runMCPConfig(cmd *cobra.Command, args []string) {
 	}
 
 	fmt.Println(title.Render("CLOUDSLASH HORIZON — LOCAL MCP SERVER CONFIG"))
-	fmt.Println(dim.Render("  100% local stdio · strictly read-only · zero cloud keys sent to LLMs"))
+	fmt.Println(dim.Render("  100% local stdio (default) or loopback HTTP (--http :8765) · strictly read-only · zero cloud keys sent to LLMs"))
 	fmt.Println()
 
-	fmt.Println(accent.Render("1. Claude Code (one command):"))
+	fmt.Println(accent.Render("1. Claude Code (CLI):"))
 	fmt.Printf("   claude mcp add cloudslash -- %s mcp\n", bin)
 	fmt.Println()
 
-	fmt.Println(accent.Render("2. Cursor / Windsurf / Antigravity / Claude Desktop (mcp.json):"))
+	fmt.Println(accent.Render("2. Claude Desktop (claude_desktop_config.json):"))
 	fmt.Printf(`   {
      "mcpServers": {
        "cloudslash": {
@@ -87,9 +92,60 @@ func runMCPConfig(cmd *cobra.Command, args []string) {
    }
 `, bin)
 	fmt.Println()
-	fmt.Println(dim.Render("  Exposed tools: cloudslash_graph_summary, cloudslash_query_resources,"))
-	fmt.Println(dim.Render("                 cloudslash_blast_radius, cloudslash_evaluate_cel,"))
-	fmt.Println(dim.Render("                 cloudslash_compile_plan, cloudslash_list_plugins"))
+
+	fmt.Println(accent.Render("3. Cursor (.cursor/mcp.json):"))
+	fmt.Printf(`   {
+     "mcpServers": {
+       "cloudslash": {
+         "command": %q,
+         "args": ["mcp"]
+       }
+     }
+   }
+`, bin)
+	fmt.Println()
+
+	fmt.Println(accent.Render("4. Antigravity (mcp_config.json):"))
+	fmt.Printf(`   {
+     "mcpServers": {
+       "cloudslash": {
+         "command": %q,
+         "args": ["mcp"]
+       }
+     }
+   }
+`, bin)
+	fmt.Println()
+
+	fmt.Println(accent.Render("5. Codex (~/.codex/config.toml):"))
+	fmt.Printf(`   [mcp_servers.cloudslash]
+   command = %q
+   args = ["mcp"]
+`, bin)
+	fmt.Println()
+
+	fmt.Println(accent.Render("6. VS Code (.vscode/mcp.json):"))
+	fmt.Printf(`   {
+     "servers": {
+       "cloudslash": {
+         "type": "stdio",
+         "command": %q,
+         "args": ["mcp"]
+       }
+     }
+   }
+`, bin)
+	fmt.Println()
+
+	fmt.Println(accent.Render("Note — ChatGPT Developer Mode (known limitation):"))
+	fmt.Println(dim.Render("  ChatGPT remote MCP requires a public HTTPS URL. CloudSlash binds --http strictly"))
+	fmt.Println(dim.Render("  to loopback (127.0.0.1) by default. To connect ChatGPT, expose 'cs mcp --http :8765'"))
+	fmt.Println(dim.Render("  only behind your own authenticated HTTPS tunnel, or use 'cs ask --open chatgpt'."))
+	fmt.Println()
+	fmt.Println(dim.Render("  Exposed tools: cloudslash_graph_summary, cloudslash_findings,"))
+	fmt.Println(dim.Render("                 cloudslash_query_resources, cloudslash_blast_radius,"))
+	fmt.Println(dim.Render("                 cloudslash_evaluate_cel, cloudslash_compile_plan,"))
+	fmt.Println(dim.Render("                 cloudslash_list_plugins"))
 }
 
 // ── JSON-RPC 2.0 / MCP stdio protocol ────────────────────────────────────────
@@ -135,7 +191,114 @@ func (s *mcpServer) defaultLoadGraph(ctx context.Context) (*graph.Graph, *snap.M
 	return g, meta, nil
 }
 
+func normalizeLoopbackAddr(raw string) (string, error) {
+	addr := strings.TrimSpace(raw)
+	if addr == "" {
+		return "", fmt.Errorf("empty --http address")
+	}
+	// Bare port (e.g. ":8765") binds strictly to IPv4 loopback.
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("invalid --http address %q (expected :PORT or 127.0.0.1:PORT): %w", raw, err)
+	}
+	if port == "" {
+		return "", fmt.Errorf("missing port in --http address %q", raw)
+	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	if strings.EqualFold(host, "localhost") {
+		return net.JoinHostPort(host, port), nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return "", fmt.Errorf("refusing to bind --http to non-loopback address %q (use :PORT, 127.0.0.1:PORT, or [::1]:PORT)", raw)
+	}
+	return net.JoinHostPort(host, port), nil
+}
+
+func (s *mcpServer) httpHandler() http.Handler {
+	mux := http.NewServeMux()
+	handleRPC := func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","transport":"http","read_only":true}` + "\n"))
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, "method not allowed (send JSON-RPC 2.0 via POST)", http.StatusMethodNotAllowed)
+			return
+		}
+		defer r.Body.Close()
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4*1024*1024))
+		if err != nil {
+			http.Error(w, "request body too large or unreadable", http.StatusBadRequest)
+			return
+		}
+		var req mcpRPCRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mcpRPCResponse{
+				JSONRPC: "2.0",
+				Error:   &mcpRPCError{Code: -32700, Message: "parse error: " + err.Error()},
+			})
+			return
+		}
+		resp := s.handleRequest(r.Context(), req)
+		if resp == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}
+	mux.HandleFunc("/", handleRPC)
+	mux.HandleFunc("/mcp", handleRPC)
+	mux.HandleFunc("/health", handleRPC)
+	return mux
+}
+
+func (s *mcpServer) serveHTTP(ctx context.Context, rawAddr string) error {
+	bindAddr, err := normalizeLoopbackAddr(rawAddr)
+	if err != nil {
+		return err
+	}
+	httpSrv := &http.Server{
+		Addr:              bindAddr,
+		Handler:           s.httpHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		fmt.Fprintf(os.Stderr, "[cloudslash-mcp] listening on http://%s/mcp (loopback only, read-only)\n", bindAddr)
+		if serveErr := httpSrv.ListenAndServe(); serveErr != nil && serveErr != http.ErrServerClosed {
+			errCh <- serveErr
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return httpSrv.Shutdown(shutCtx)
+	case serveErr := <-errCh:
+		return serveErr
+	}
+}
+
 func runMCPServer(cmd *cobra.Command, args []string) error {
+	home, _ := os.UserHomeDir()
+	srv := newMCPServer(filepath.Join(home, ".cloudslash"))
+
+	if strings.TrimSpace(mcpHTTPAddr) != "" {
+		return srv.serveHTTP(cmd.Context(), mcpHTTPAddr)
+	}
+
 	// Reserve real stdout strictly for JSON-RPC frames; isolate all logs to stderr.
 	rpcOut := os.Stdout
 	os.Stdout = os.Stderr
@@ -143,8 +306,6 @@ func runMCPServer(cmd *cobra.Command, args []string) error {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	defer func() { os.Stdout = rpcOut }()
 
-	home, _ := os.UserHomeDir()
-	srv := newMCPServer(filepath.Join(home, ".cloudslash"))
 	return srv.serve(cmd.Context(), os.Stdin, rpcOut)
 }
 
@@ -260,6 +421,18 @@ func mcpToolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
+			"name":        "cloudslash_findings",
+			"description": "Return top waste and policy findings from the local CloudSlash snapshot, sorted by descending monthly cost.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"provider": map[string]any{"type": "string", "description": "Filter by provider (e.g. aws, gcp, github, saas)"},
+					"min_cost": map[string]any{"type": "number", "description": "Minimum monthly USD cost"},
+					"limit":    map[string]any{"type": "integer", "description": "Maximum findings to return (default 25, max 100)"},
+				},
+			},
+		},
+		{
 			"name":        "cloudslash_query_resources",
 			"description": "Search and filter infrastructure resources in the local CloudSlash graph by provider, region, text query, waste flag, or minimum monthly cost.",
 			"inputSchema": map[string]any{
@@ -322,6 +495,8 @@ func (s *mcpServer) callTool(ctx context.Context, name string, args map[string]a
 	switch name {
 	case "cloudslash_graph_summary":
 		return s.toolGraphSummary(ctx)
+	case "cloudslash_findings":
+		return s.toolFindings(ctx, args)
 	case "cloudslash_query_resources":
 		return s.toolQueryResources(ctx, args)
 	case "cloudslash_blast_radius":
@@ -396,6 +571,26 @@ func (s *mcpServer) toolGraphSummary(ctx context.Context) (any, error) {
 		"recoverable_annual_usd":  recoverable * 12,
 		"active_policy_files":     len(sources),
 		"active_policy_rules":     len(rules),
+	}, nil
+}
+
+func (s *mcpServer) toolFindings(ctx context.Context, args map[string]any) (any, error) {
+	qArgs := map[string]any{
+		"provider":   stringArg(args, "provider"),
+		"min_cost":   floatArg(args, "min_cost"),
+		"limit":      intArg(args, "limit", 25),
+		"waste_only": true,
+	}
+	res, err := s.toolQueryResources(ctx, qArgs)
+	if err != nil {
+		return nil, err
+	}
+	m, _ := res.(map[string]any)
+	return map[string]any{
+		"read_only":      true,
+		"total_findings": m["total_matched"],
+		"returned":       m["returned"],
+		"findings":       m["resources"],
 	}, nil
 }
 

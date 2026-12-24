@@ -12,9 +12,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"text/template"
 	"time"
+
+	"github.com/DrSkyle/cloudslash/v2/pkg/aibridge"
 )
 
 type pluginScaffoldOptions struct {
@@ -191,6 +194,43 @@ func normalizePluginLang(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported --lang %q (expected one of: go, python, node, bash)", raw)
 	}
+}
+
+// writeAIPluginFromPaste extracts ```cloudslash-plugin blocks strictly against
+// aibridge.AllowedPluginFiles, writes them into dir (chmod +x for scripts), and
+// runs validatePluginDir automatically.
+func writeAIPluginFromPaste(ctx context.Context, dir, raw string, opts pluginValidateOptions) ([]string, *PluginValidationReport, error) {
+	files, err := aibridge.ExtractPluginBlocks(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, fmt.Errorf("create plugin directory %s: %w", dir, err)
+	}
+
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		mode := os.FileMode(0o644)
+		if aibridge.IsScriptPluginFile(name) {
+			mode = 0o755
+		}
+		dest := filepath.Join(dir, name)
+		if err := os.WriteFile(dest, []byte(files[name]), mode); err != nil {
+			return nil, nil, fmt.Errorf("write %s: %w", dest, err)
+		}
+	}
+
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		absDir = dir
+	}
+	report := validatePluginDir(ctx, absDir, opts)
+	return names, report, nil
 }
 
 func renderScriptPluginFiles(opts pluginScaffoldOptions, lang, outputDir string) ([]string, error) {

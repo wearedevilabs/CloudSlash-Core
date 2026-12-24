@@ -7,6 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -58,8 +61,8 @@ func TestMCPServerInitializeListAndTools(t *testing.T) {
 	if !strings.Contains(lines[0], `"protocolVersion":"2024-11-05"`) || !strings.Contains(lines[0], `"cloudslash-horizon"`) {
 		t.Fatalf("unexpected initialize response: %s", lines[0])
 	}
-	// Verify tools/list exposes all 6 tools
-	for _, tool := range []string{"cloudslash_graph_summary", "cloudslash_query_resources", "cloudslash_blast_radius", "cloudslash_evaluate_cel", "cloudslash_compile_plan", "cloudslash_list_plugins"} {
+	// Verify tools/list exposes all 7 tools
+	for _, tool := range []string{"cloudslash_graph_summary", "cloudslash_findings", "cloudslash_query_resources", "cloudslash_blast_radius", "cloudslash_evaluate_cel", "cloudslash_compile_plan", "cloudslash_list_plugins"} {
 		if !strings.Contains(lines[1], tool) {
 			t.Fatalf("tools/list missing %s", tool)
 		}
@@ -83,5 +86,103 @@ func TestMCPServerInitializeListAndTools(t *testing.T) {
 	}
 	if !strings.Contains(lines[5], `\"read_only\": true`) {
 		t.Fatalf("compile_plan response missing read_only marker: %s", lines[5])
+	}
+}
+
+func TestMCPFindingsAndHTTPTransport(t *testing.T) {
+	g := graph.NewGraph()
+	cKeep, _ := crn.Parse("crn:devi:aws:us-east-1:ec2:instance:123:app-01")
+	cWaste, _ := crn.Parse("crn:devi:aws:us-east-1:ec2:volume:123:vol-waste")
+	_ = g.AddNode(cKeep, map[string]any{"name": "app-01"})
+	_ = g.AddNode(cWaste, map[string]any{"name": "vol-waste"})
+	g.CloseAndWait()
+	g.GetNode(cKeep).Cost = 300
+	g.GetNode(cWaste).Cost = 88
+	g.GetNode(cWaste).IsWaste = true
+	g.GetNode(cWaste).WasteReason = "Idle EBS volume"
+
+	srv := &mcpServer{
+		loadGraph: func(ctx context.Context) (*graph.Graph, *snap.Metadata, error) {
+			return g, &snap.Metadata{}, nil
+		},
+	}
+
+	ts := httptest.NewServer(srv.httpHandler())
+	defer ts.Close()
+
+	// Health check
+	hResp, err := http.Get(ts.URL + "/health")
+	if err != nil {
+		t.Fatalf("GET /health: %v", err)
+	}
+	hBody, _ := io.ReadAll(hResp.Body)
+	hResp.Body.Close()
+	if hResp.StatusCode != http.StatusOK || !strings.Contains(string(hBody), `"read_only":true`) {
+		t.Fatalf("unexpected /health response: status=%d body=%s", hResp.StatusCode, string(hBody))
+	}
+
+	// GET /mcp rejected
+	getResp, err := http.Get(ts.URL + "/mcp")
+	if err != nil {
+		t.Fatalf("GET /mcp: %v", err)
+	}
+	getResp.Body.Close()
+	if getResp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET /mcp, got %d", getResp.StatusCode)
+	}
+
+	// POST /mcp calling cloudslash_findings
+	reqBody := `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"cloudslash_findings","arguments":{"limit":10}}}`
+	resp, err := http.Post(ts.URL+"/mcp", "application/json", strings.NewReader(reqBody))
+	if err != nil {
+		t.Fatalf("POST /mcp: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d: %s", resp.StatusCode, string(body))
+	}
+	sBody := string(body)
+	if !strings.Contains(sBody, `\"total_findings\": 1`) || !strings.Contains(sBody, "vol-waste") || strings.Contains(sBody, "app-01") {
+		t.Fatalf("unexpected cloudslash_findings HTTP response: %s", sBody)
+	}
+	if !strings.Contains(sBody, `\"read_only\": true`) {
+		t.Fatalf("expected read_only marker in findings response: %s", sBody)
+	}
+
+	// Notification returns 202 Accepted
+	nResp, err := http.Post(ts.URL+"/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	if err != nil {
+		t.Fatalf("POST notification: %v", err)
+	}
+	nResp.Body.Close()
+	if nResp.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 for notification, got %d", nResp.StatusCode)
+	}
+}
+
+func TestNormalizeLoopbackAddr(t *testing.T) {
+	cases := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{":8765", "127.0.0.1:8765", false},
+		{"127.0.0.1:8765", "127.0.0.1:8765", false},
+		{"localhost:9000", "localhost:9000", false},
+		{"[::1]:8765", "[::1]:8765", false},
+		{"0.0.0.0:8765", "", true},
+		{"192.168.1.10:8765", "", true},
+		{"example.com:8765", "", true},
+		{"", "", true},
+	}
+	for _, tc := range cases {
+		got, err := normalizeLoopbackAddr(tc.in)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("normalizeLoopbackAddr(%q): err=%v wantErr=%v", tc.in, err, tc.wantErr)
+		}
+		if !tc.wantErr && got != tc.want {
+			t.Fatalf("normalizeLoopbackAddr(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

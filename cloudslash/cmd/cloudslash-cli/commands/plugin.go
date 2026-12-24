@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/DrSkyle/cloudslash/v2/pkg/aibridge"
 	"github.com/DrSkyle/cloudslash/v2/pkg/auth"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
 	"github.com/DrSkyle/cloudslash/v2/pkg/ops"
@@ -47,19 +48,22 @@ var PluginCmd = &cobra.Command{
 var pluginCreateCmd = &cobra.Command{
 	Use:   "create <name>",
 	Short: "Scaffold a new CloudSlash plugin project",
-	Long:  `Generates a complete plugin project with gRPC provider interface, Makefile, and README.`,
-	Args:  cobra.ExactArgs(1),
+	Long:  `Generates a complete plugin project with gRPC provider interface, Makefile, and README, or uses the Any-AI Bridge (--ai / --from-paste) for zero-API-key script plugin authoring.`,
+	Args:  cobra.RangeArgs(1, 2),
 	RunE:  runPluginCreate,
 }
 
 var (
-	registryTypeFilter string
-	pluginLangFlag     string
-	pluginAIFlag       bool
-	pluginYesFlag      bool
-	pluginStarterFlag  bool
-	pluginInstallFlag  bool
-	pluginOpenFlag     string
+	registryTypeFilter   string
+	pluginLangFlag       string
+	pluginAIDescFlag     string
+	pluginFromPasteFlag  string
+	pluginMaxCharsFlag   int
+	pluginWizardFlag     bool
+	pluginYesFlag        bool
+	pluginStarterFlag    bool
+	pluginInstallFlag    bool
+	pluginOpenFlag       string
 )
 
 var pluginDevCmd = &cobra.Command{
@@ -143,11 +147,15 @@ peer-to-peer (github:owner/repo) plugins re-fetch their manifest from GitHub.`,
 func initPluginSection_0() {
 	pluginSearchCmd.Flags().StringVar(&registryTypeFilter, "type", "", "Filter by type: plugin or policy")
 	pluginCreateCmd.Flags().StringVar(&pluginLangFlag, "lang", "go", "Starter kit language runtime: go, python, node, or bash")
-	pluginCreateCmd.Flags().BoolVar(&pluginAIFlag, "ai", false, "Force interactive plugin scaffolding wizard")
+	pluginCreateCmd.Flags().StringVar(&pluginAIDescFlag, "ai", "", "Emit a zero-API-key AI prompt capsule describing a script plugin to build")
+	pluginCreateCmd.Flags().StringVar(&pluginFromPasteFlag, "from-paste", "", "Extract ```cloudslash-plugin blocks from clipboard (no value), stdin ('-'), or file path")
+	pluginCreateCmd.Flags().Lookup("from-paste").NoOptDefVal = "__clipboard__"
+	pluginCreateCmd.Flags().IntVar(&pluginMaxCharsFlag, "max-chars", aibridge.DefaultMaxChars, "Maximum character budget for --ai prompt capsule")
+	pluginCreateCmd.Flags().BoolVar(&pluginWizardFlag, "wizard", false, "Force interactive plugin scaffolding wizard")
 	pluginCreateCmd.Flags().BoolVarP(&pluginYesFlag, "yes", "y", false, "Skip interactive prompts and use defaults")
 	pluginCreateCmd.Flags().BoolVar(&pluginStarterFlag, "starter", false, "Include a runnable sample Scan() that streams 2 starter resources + 1 waste finding")
 	pluginCreateCmd.Flags().BoolVar(&pluginInstallFlag, "install", false, "Build and install into ~/.cloudslash/plugins/<name>/ immediately after scaffolding")
-	pluginCreateCmd.Flags().StringVar(&pluginOpenFlag, "open", "", "Open the generated folder after scaffolding: finder, cursor, code, or none")
+	pluginCreateCmd.Flags().StringVar(&pluginOpenFlag, "open", "", "Open target: chatgpt, claude, gemini, perplexity (with --ai), or finder, cursor, code, none")
 	PluginCmd.AddCommand(pluginCreateCmd)
 	PluginCmd.AddCommand(pluginDevCmd)
 	PluginCmd.AddCommand(pluginSearchCmd)
@@ -168,6 +176,69 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 	if !regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`).MatchString(name) {
 		return fmt.Errorf("plugin name must use lowercase letters, numbers, and hyphens")
 	}
+
+	// Zero-API-key AI plugin authoring mode: emit prompt capsule.
+	if cmd.Flags().Changed("ai") {
+		desc := strings.TrimSpace(pluginAIDescFlag)
+		if desc == "" {
+			return fmt.Errorf("missing description for --ai: usage 'cs plugin create %s --ai \"<describe the system>\"'", name)
+		}
+		prompt := aibridge.BuildPluginPromptCapsule(name, desc, pluginLangFlag, pluginMaxCharsFlag)
+		fmt.Println(prompt)
+		if aibridge.CopyClipboard(prompt) == nil {
+			fmt.Fprintln(os.Stderr, "\n[cloudslash] plugin prompt capsule copied to clipboard.")
+		} else {
+			fmt.Fprintln(os.Stderr, "\n[cloudslash] clipboard unavailable — copy the prompt capsule above.")
+		}
+		if target := strings.ToLower(strings.TrimSpace(pluginOpenFlag)); target != "" && target != "none" {
+			chatURL, fallback, uErr := aibridge.BuildChatURL(target, prompt)
+			if uErr != nil {
+				return uErr
+			}
+			fmt.Fprintf(os.Stderr, "[cloudslash] URL (%s): %s\n", target, chatURL)
+			if fallback {
+				fmt.Fprintf(os.Stderr, "[cloudslash] note: %s uses clipboard fallback — paste the prompt into the chat.\n", target)
+			}
+			if bErr := aibridge.OpenBrowser(chatURL); bErr != nil {
+				fmt.Fprintf(os.Stderr, "[cloudslash] note: could not open browser automatically (%v) — open the URL above manually.\n", bErr)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "[cloudslash] next: paste the AI reply with 'cs plugin create %s --from-paste' (or '--from-paste -' / '--from-paste <file>').\n", name)
+		return nil
+	}
+
+	// Zero-API-key AI plugin paste mode: strictly extract allowed files & validate.
+	if cmd.Flags().Changed("from-paste") {
+		var pasteArgs []string
+		if pluginFromPasteFlag != "__clipboard__" && pluginFromPasteFlag != "" {
+			pasteArgs = []string{pluginFromPasteFlag}
+		} else if len(args) == 2 {
+			pasteArgs = []string{args[1]}
+		}
+		raw, err := readInputSource(pasteArgs)
+		if err != nil {
+			return err
+		}
+		dir := "cloudslash-plugin-" + name
+		written, report, err := writeAIPluginFromPaste(cmd.Context(), dir, raw, pluginValidateOptions{Timeout: 30 * time.Second})
+		if err != nil {
+			return err
+		}
+		for _, f := range written {
+			fmt.Printf("  ✓ %s\n", filepath.Join(dir, f))
+		}
+		fmt.Println()
+		printPluginValidationReport(report)
+		if !report.Valid {
+			return fmt.Errorf("plugin validation failed with %d error(s)", len(report.Errors))
+		}
+		return nil
+	}
+
+	if len(args) > 1 {
+		return fmt.Errorf("unexpected extra argument %q", args[1])
+	}
+
 	lang, err := normalizePluginLang(pluginLangFlag)
 	if err != nil {
 		return err
@@ -194,7 +265,7 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 	openTarget := strings.ToLower(strings.TrimSpace(pluginOpenFlag))
 
 	// Interactive click-click wizard when attached to a real terminal (unless -y/--yes).
-	useWizard := lang == "go" && ((isInteractiveTerminal() && !pluginYesFlag) || pluginAIFlag)
+	useWizard := lang == "go" && ((isInteractiveTerminal() && !pluginYesFlag) || pluginWizardFlag)
 	if useWizard {
 		starterMode := "starter"
 		if cmd.Flags().Changed("starter") && !pluginStarterFlag {

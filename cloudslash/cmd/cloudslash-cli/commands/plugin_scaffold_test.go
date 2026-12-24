@@ -186,3 +186,56 @@ func bytesRepeat(b byte, n int) []byte {
 	}
 	return out
 }
+
+func TestWriteAIPluginFromPaste(t *testing.T) {
+	paste := "Sure! Here is your scanner:\n\n" +
+		"```cloudslash-plugin manifest.yaml\n" +
+		"name: \"cloudslash-plugin-demo\"\n" +
+		"version: \"0.1.0\"\n" +
+		"description: \"Read-only demo scanner\"\n" +
+		"author: \"Test\"\n" +
+		"license: \"Apache-2.0\"\n" +
+		"provider: \"demo\"\n" +
+		"capabilities:\n  - \"discovery\"\n" +
+		"```\n\n" +
+		"```cloudslash-plugin scan.py\n" +
+		"#!/usr/bin/env python3\n" +
+		"import json\n" +
+		"print(json.dumps({\"provider\":\"demo\",\"account\":\"test\",\"resources\":[{\"id\":\"r-1\",\"type\":\"item\",\"service\":\"core\",\"region\":\"global\",\"cost_monthly\":0}]}))\n" +
+		"```\n"
+
+	dir := filepath.Join(t.TempDir(), "cloudslash-plugin-demo")
+	written, report, err := writeAIPluginFromPaste(context.Background(), dir, paste, pluginValidateOptions{Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatalf("writeAIPluginFromPaste failed: %v", err)
+	}
+	if len(written) != 2 || written[0] != "manifest.yaml" || written[1] != "scan.py" {
+		t.Fatalf("unexpected written files: %v", written)
+	}
+	info, err := os.Stat(filepath.Join(dir, "scan.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("expected scan.py to be executable, mode=%v", info.Mode())
+	}
+	if !report.Valid || !report.RanScript || report.ResourceCount != 1 {
+		t.Fatalf("expected valid report with 1 resource, got %+v", report)
+	}
+
+	// Reject path traversal without creating output directory.
+	badDir := filepath.Join(t.TempDir(), "should-not-exist")
+	traversal := "```cloudslash-plugin ../escape.py\nprint(1)\n```\n"
+	if _, _, err := writeAIPluginFromPaste(context.Background(), badDir, traversal, pluginValidateOptions{SkipRun: true}); err == nil {
+		t.Fatal("expected traversal rejection")
+	}
+	if _, err := os.Stat(badDir); !os.IsNotExist(err) {
+		t.Fatal("directory must not be created on rejected paste")
+	}
+
+	// Reject disallowed filename.
+	disallowed := "```cloudslash-plugin install.sh\necho nope\n```\n"
+	if _, _, err := writeAIPluginFromPaste(context.Background(), badDir, disallowed, pluginValidateOptions{SkipRun: true}); err == nil {
+		t.Fatal("expected disallowed filename rejection")
+	}
+}
