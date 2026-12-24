@@ -43,7 +43,7 @@ func (p *Provider) CheckReversibility(ctx context.Context, req *pb.Reversibility
 }
 
 func (p *Provider) GetMetadata(context.Context, *pb.GetMetadataRequest) (*pb.GetMetadataResponse, error) {
-	return &pb.GetMetadataResponse{PluginName: "cloudslash-plugin-Linode", PluginVersion: "1.0.0", ProviderName: "linode",
+	return &pb.GetMetadataResponse{PluginName: "cloudslash-plugin-linode", PluginVersion: "1.0.0", ProviderName: "linode",
 		Capabilities: []*pb.Capability{{Name: "discovery", Version: "1.0.0", Available: true}}}, nil
 }
 

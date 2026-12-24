@@ -12,7 +12,7 @@ Core has zero knowledge of any cloud vendor or platform — it only understands 
 | [`cloudslash-plugin-azure`](./cloudslash-plugin-azure) | Starter (read-only) | Discovery | Community contributions welcome for remediation and additional services |
 | [`cloudslash-plugin-gcp`](./cloudslash-plugin-gcp) | Starter (read-only) | Discovery | Community contributions welcome for remediation and additional services |
 | [`cloudslash-plugin-k8s`](./cloudslash-plugin-k8s) | Starter (read-only) | Discovery | Community contributions welcome for remediation and additional workloads |
-| [`cloudslash-plugin-Linode`](./cloudslash-plugin-Linode) | Starter (read-only) | Discovery | Community contributions welcome |
+| [`cloudslash-plugin-linode`](./cloudslash-plugin-linode) | Starter (read-only) | Discovery | Community contributions welcome |
 | [`cloudslash-plugin-postgres`](./cloudslash-plugin-postgres) | Scaffold | Discovery (template) | Minimal starter template |
 | [`cloudslash-plugin-script`](./cloudslash-plugin-script) | Script runtime | Discovery | Write plugins in Python, Bash, or Node.js without compiling Go |
 

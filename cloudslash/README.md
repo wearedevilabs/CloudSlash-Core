@@ -57,7 +57,7 @@ All single-letter commands work identically in lowercase and uppercase:
 - **Modes & Panes:** `1`–`7` (or `[` / `]`) switch modes · `Tab` switches panes *inside* the current mode · `h` switches sections (`[A]`/`[B]`/`[C]`) in Plans & Plugins
 - **Navigation & Triage:** `j`/`k` (or mouse wheel) move · `Space` fold/expand · `Enter` inspect/drill-down · `/` live filter · `s` sort (or sync in Mode 6) · `g` group findings (Mode 3)
 - **Remediation (S.A.U.):** `a` stage action · `b` **Let CloudSlash Decide** (compile & execute all unblocked waste in one guarded batch) · `p` build local plan · `r` dry-run (Mode 6) or rescan · `x` apply plan (Mode 6) / export CSV (Mode 3) / uninstall plugin (Mode 7)
-- **Overlays & System:** `:` or `Ctrl+P` Command Palette · `?` Contextual Help · `d` or `m` toggle Demo/Live · `Esc` step back · `q` or `Ctrl+C` quit
+- **Overlays & System:** `:` or `Ctrl+P` Command Palette · `?` Contextual Help · `Esc` step back · `q` or `Ctrl+C` quit
 
 ## CLI Workflows
 
@@ -129,4 +129,4 @@ cs plugin publish --version=v0.1.0         # Cross-compile all 4 platforms & pub
 | **Core Engine, CLI, TUI (`cmd/`, `pkg/`)** | [AGPL-3.0](LICENSE) |
 | **Plugin SDK (`sdk/`)** | [Apache-2.0](sdk/LICENSE) |
 
-See [LICENSING.md](LICENSING.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [../SECURITY.md](../SECURITY.md).
+See [LICENSING.md](LICENSING.md), [../CONTRIBUTING.md](../CONTRIBUTING.md), [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), [../GOVERNANCE.md](../GOVERNANCE.md), and [../SECURITY.md](../SECURITY.md).

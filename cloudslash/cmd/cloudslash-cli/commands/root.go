@@ -79,8 +79,6 @@ func init() {
 	viper.BindPFlag("output_dir", rootCmd.PersistentFlags().Lookup("output-dir"))
 	viper.BindPFlag("otel_endpoint", rootCmd.PersistentFlags().Lookup("otel-endpoint"))
 
-	_ = rootCmd.PersistentFlags().MarkHidden("mock")
-
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		renderFutureGlassHelp(cmd)
 	})

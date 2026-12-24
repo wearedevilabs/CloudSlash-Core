@@ -294,7 +294,7 @@ func WithOnPolicyBlock(fn func(crn, ruleID, message, enforcementMode string, tri
 	}
 }
 
-// WithOnGraphReady registers a callback fired after the mock graph is ready.
+// WithOnGraphReady registers a callback fired after the graph is ready.
 // The daemon injects a closure to broadcast graph state without pkg/engine
 // importing pkg/daemon.
 func WithOnGraphReady(fn func(payload []byte)) Option {

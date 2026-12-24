@@ -22,7 +22,7 @@ jobs:
           - plugins/cloudslash-plugin-azure
           - plugins/cloudslash-plugin-gcp
           - plugins/cloudslash-plugin-k8s
-          - plugins/cloudslash-plugin-Linode
+          - plugins/cloudslash-plugin-linode
           - plugins/cloudslash-plugin-postgres
           - plugins/cloudslash-plugin-script
     steps:

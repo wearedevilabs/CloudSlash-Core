@@ -236,7 +236,7 @@ Anyone can install your published plugin peer-to-peer with `cs plugin install gi
 | :--- | :--- | :--- |
 | [`cloudslash/`](cloudslash/README.md) | Core engine, CLI (`cs`), 7-tab Charm v2 TUI, BadgerDB graph, `cel-go` policy mesh, local MCP server, S.A.U. executor | AGPL-3.0 |
 | [`cloudslash/sdk/`](cloudslash/sdk) | Standalone gRPC protobuf contract, CRN parser, and plugin interfaces (`github.com/DrSkyle/cloudslash-plugin-sdk`) | Apache-2.0 |
-| [`plugins/`](plugins/README.md) | Reference AWS plugin, starter plugins (`azure`, `gcp`, `k8s`, `Linode`, `postgres`), and script runtime | Apache-2.0 |
+| [`plugins/`](plugins/README.md) | Reference AWS plugin, starter plugins (`azure`, `gcp`, `k8s`, `linode`, `postgres`), and script runtime | Apache-2.0 |
 | [`cloudslash-registry/`](cloudslash-registry) | Compiled starter CEL policy packs (`aws-waste`, `cost-guardrails`, `soc2-compliance`, `dev-cleanup`, `aws-modernization`) | Apache-2.0 |
 
 ## Development & Releasing
@@ -252,4 +252,4 @@ make release VERSION=v2.3.5
 
 If CloudSlash Horizon is useful to you or your team, consider giving the repo a **Star** — it helps other engineers discover local-first, open infrastructure tooling.
 
-See [`cloudslash/README.md`](cloudslash/README.md), [`cloudslash/CONTRIBUTING.md`](cloudslash/CONTRIBUTING.md), [`cloudslash/LICENSING.md`](cloudslash/LICENSING.md), and [`SECURITY.md`](SECURITY.md).
+See [`cloudslash/README.md`](cloudslash/README.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), [`GOVERNANCE.md`](GOVERNANCE.md), [`cloudslash/LICENSING.md`](cloudslash/LICENSING.md), and [`SECURITY.md`](SECURITY.md).
