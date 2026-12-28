@@ -125,18 +125,15 @@ Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
 ## Quickstart
 
-Watch the [CloudSlash AWS demo on YouTube](https://youtu.be/J-7FGFS6YVE?si=kZ1HeLVA94TiOexC) to see how to find unused resources, check what depends on them, and roll back changes.
-
-Scan real infrastructure locally:
-
 ```bash
-# 1. Initialize ~/.cloudslash config, local stores, and starter CEL policies
+# 1. Install
+brew install drskyle/tap/cloudslash
+
+# 2. Initialize ~/.cloudslash config, local stores, and starter CEL policies
 cs init
 
-# 2. Install multi-platform provider plugins from the live registry (aws, gcp, github)
+# 3. Install a provider plugin and run a read-only scan + CEL policy evaluation
 cs plugin install aws
-
-# 3. Run a read-only scan + CEL policy evaluation
 cs scan
 
 # 4. Open the interactive 7-tab terminal cockpit (press 7 to browse/toggle plugins)

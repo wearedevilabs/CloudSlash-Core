@@ -1,4 +1,6 @@
-FROM alpine:3.19
+FROM alpine:3.21
+
+ARG TARGETPLATFORM
 
 # Install ca-certificates for TLS and tzdata for timezone support
 RUN apk --no-cache add ca-certificates tzdata && \
@@ -6,14 +8,10 @@ RUN apk --no-cache add ca-certificates tzdata && \
 
 WORKDIR /app
 
-# Copy all binaries built by goreleaser
-COPY cloudslash .
-COPY cloudslash-plugin-aws .
-COPY cloudslash-plugin-azure .
-COPY cloudslash-plugin-gcp .
-
-# Set ownership
-RUN chown cloudslash:cloudslash /app/*
+# Copy the platform-matched binary built by GoReleaser (dockers_v2)
+COPY $TARGETPLATFORM/cloudslash /usr/local/bin/cloudslash
+RUN ln -s /usr/local/bin/cloudslash /usr/local/bin/cs && \
+    chown -R cloudslash:cloudslash /app
 
 USER cloudslash
 
@@ -22,7 +20,7 @@ ENV XDG_CACHE_HOME=/home/cloudslash/.cache
 
 # Health check — validate binary is working
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD ./cloudslash version || exit 1
+    CMD cloudslash version || exit 1
 
-ENTRYPOINT ["./cloudslash"]
+ENTRYPOINT ["cloudslash"]
 CMD ["--help"]

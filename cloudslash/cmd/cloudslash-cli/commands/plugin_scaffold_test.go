@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"go/parser"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPluginScaffoldHasValidGoAndFailsBeforeScanImplementation(t *testing.T) {
@@ -88,6 +90,76 @@ func TestPluginKitStarterGeneratesValidGoTestsAndAgentsGuide(t *testing.T) {
 	agentsBytes, _ := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
 	if !strings.Contains(string(agentsBytes), "crn:devi:omg:") || !strings.Contains(string(agentsBytes), "ProjectedSavingsUsd") {
 		t.Fatalf("AGENTS.md missing CRN / SDK guidance")
+	}
+}
+
+func TestPluginScaffoldAllLanguagesValidate(t *testing.T) {
+	if _, err := normalizePluginLang("invalid"); err == nil {
+		t.Fatal("expected error for unsupported --lang")
+	}
+	if got, err := normalizePluginLang(""); err != nil || got != "go" {
+		t.Fatalf("expected empty lang to default to go, got %q err=%v", got, err)
+	}
+
+	opts := pluginScaffoldOptions{
+		Name:        "Acme",
+		StructName:  "Acme",
+		NameLower:   "acme",
+		RepoName:    "cloudslash-plugin-acme",
+		Author:      "example",
+		Category:    "cloud",
+		Description: "Acme provider plugin",
+		Starter:     true,
+	}
+
+	// Go
+	goDir := t.TempDir()
+	if _, err := renderPluginKitFiles(opts, goDir); err != nil {
+		t.Fatalf("go scaffold failed: %v", err)
+	}
+	for _, f := range []string{"main.go", "main_test.go"} {
+		if _, err := parser.ParseFile(token.NewFileSet(), filepath.Join(goDir, f), nil, parser.AllErrors); err != nil {
+			t.Fatalf("go scaffold %s invalid: %v", f, err)
+		}
+	}
+
+	// Script languages: python, node, bash — each must pass validatePluginDir with execution enabled.
+	for _, tc := range []struct {
+		lang   string
+		script string
+	}{
+		{"python", "scan.py"},
+		{"node", "scan.js"},
+		{"bash", "scan.sh"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			dir := t.TempDir()
+			files, err := renderScriptPluginFiles(opts, tc.lang, dir)
+			if err != nil {
+				t.Fatalf("renderScriptPluginFiles(%s): %v", tc.lang, err)
+			}
+			if len(files) != 3 {
+				t.Fatalf("expected 3 files for %s, got %v", tc.lang, files)
+			}
+			info, err := os.Stat(filepath.Join(dir, tc.script))
+			if err != nil {
+				t.Fatalf("missing script %s: %v", tc.script, err)
+			}
+			if info.Mode()&0o111 == 0 {
+				t.Fatalf("expected %s to be executable, mode=%v", tc.script, info.Mode())
+			}
+
+			rep := validatePluginDir(context.Background(), dir, pluginValidateOptions{Timeout: 10 * time.Second})
+			if !rep.Valid {
+				t.Fatalf("scaffolded %s plugin failed validation: errors=%+v warnings=%+v", tc.lang, rep.Errors, rep.Warnings)
+			}
+			if rep.Kind != "script" || rep.Entrypoint != tc.script || !rep.RanScript || rep.ResourceCount != 1 {
+				t.Fatalf("unexpected validation report for %s: %+v", tc.lang, rep)
+			}
+			if len(rep.Warnings) != 0 {
+				t.Fatalf("unexpected warnings for scaffolded %s plugin: %+v", tc.lang, rep.Warnings)
+			}
+		})
 	}
 }
 

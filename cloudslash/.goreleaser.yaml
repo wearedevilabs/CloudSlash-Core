@@ -41,8 +41,33 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+sboms:
+  - id: archive
+    artifacts: archive
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
+
+dockers_v2:
+  - id: cloudslash
+    dockerfile: Dockerfile.goreleaser
+    images:
+      - ghcr.io/wearedevilabs/cloudslash
+    tags:
+      - "v{{ .Version }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    sbom: "true"
+    annotations:
+      "org.opencontainers.image.title": "CloudSlash Horizon"
+      "org.opencontainers.image.description": "Local-first infrastructure graph, cloud waste & S.A.U. remediation engine"
+      "org.opencontainers.image.source": "https://github.com/wearedevilabs/CloudSlash-Core"
+      "org.opencontainers.image.version": "{{ .Version }}"
+      "org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "org.opencontainers.image.created": "{{ .Date }}"
+      "org.opencontainers.image.licenses": "AGPL-3.0-or-later"
 
 brews:
   - name: cloudslash
@@ -59,3 +84,14 @@ brews:
     test: |
       system "#{bin}/cloudslash", "--version"
       system "#{bin}/cs", "--version"
+
+# NOTE: Requires creating the wearedevilabs/scoop-bucket repository and ensuring GH_PAT can push to it.
+scoops:
+  - name: cloudslash
+    repository:
+      owner: wearedevilabs
+      name: scoop-bucket
+      token: "{{ .Env.GH_PAT }}"
+    homepage: "https://cloudslash.dev"
+    description: "CloudSlash Horizon — local-first infrastructure graph, cloud waste & S.A.U. remediation engine"
+    license: "AGPL-3.0-or-later"

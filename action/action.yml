@@ -1,0 +1,284 @@
+name: 'CloudSlash Horizon Scan'
+description: 'Run CloudSlash infrastructure waste and CEL policy scans in CI/CD with step summaries and optional PR comments.'
+author: 'CloudSlash Contributors'
+
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  version:
+    description: 'CloudSlash release tag to install (e.g. v2.3.5 or latest).'
+    required: false
+    default: 'latest'
+  mode:
+    description: 'Scan mode: "scan" for live/plan scan via `cs scan`, or "plan" for generating a remediation plan via `cs plan`.'
+    required: false
+    default: 'scan'
+  plan-file:
+    description: 'Path to Terraform plan JSON (`terraform show -json`) for shift-left scanning via `cs scan --plan`.'
+    required: false
+    default: ''
+  rules:
+    description: 'Path to a YAML CEL policy rules file passed via `--rules`.'
+    required: false
+    default: ''
+  fail-on:
+    description: 'Exit non-zero on findings at this threshold: critical, warning, cost, or none.'
+    required: false
+    default: 'critical'
+  max-cost:
+    description: 'Maximum monthly cost budget (USD) when `fail-on` is set to `cost`.'
+    required: false
+    default: ''
+  plugins:
+    description: 'Comma-separated list of plugins to run (passed via `-p`). Empty runs all active plugins.'
+    required: false
+    default: ''
+  region:
+    description: 'Comma-separated regions to scan (passed via `--region`).'
+    required: false
+    default: ''
+  format:
+    description: 'Output format for `cs scan`: github-pr, sarif, json, table, or github-actions.'
+    required: false
+    default: 'github-pr'
+  timeout:
+    description: 'Maximum scan duration (e.g. 5m, 10m).'
+    required: false
+    default: '10m'
+  allow-unsigned:
+    description: 'Allow execution of unsigned plugins (set to "true" only for trusted local/custom plugins).'
+    required: false
+    default: 'false'
+  post-comment:
+    description: 'Post the scan report as a pull request comment on PR events.'
+    required: false
+    default: 'false'
+  github-token:
+    description: 'GitHub token used for downloading releases (if needed) and posting PR comments.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  report-file:
+    description: 'Path to the generated report file.'
+    value: ${{ steps.run-scan.outputs.report-file }}
+  exit-code:
+    description: 'Exit code returned by the CloudSlash CLI.'
+    value: ${{ steps.run-scan.outputs.exit-code }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install CloudSlash CLI
+      shell: bash
+      env:
+        CS_VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        REPO="wearedevilabs/CloudSlash-Core"
+        BIN_DIR="${RUNNER_TEMP}/cloudslash-bin"
+        mkdir -p "${BIN_DIR}"
+
+        case "$(uname -s)" in
+          Linux)  OS="Linux" ;;
+          Darwin) OS="Darwin" ;;
+          *)
+            echo "::error::Unsupported OS: $(uname -s)"
+            exit 1
+            ;;
+        esac
+
+        case "$(uname -m)" in
+          x86_64|amd64)  ARCH="x86_64" ;;
+          arm64|aarch64) ARCH="arm64" ;;
+          *)
+            echo "::error::Unsupported architecture: $(uname -m)"
+            exit 1
+            ;;
+        esac
+
+        TAG="${CS_VERSION}"
+        if [[ "${TAG}" == "latest" ]]; then
+          TAG="$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            ${GH_TOKEN:+-H "Authorization: Bearer ${GH_TOKEN}"} \
+            "https://api.github.com/repos/${REPO}/releases/latest" \
+            | jq -r '.tag_name')"
+        fi
+
+        if [[ -z "${TAG}" || "${TAG}" == "null" ]]; then
+          echo "::error::Could not resolve latest CloudSlash release tag"
+          exit 1
+        fi
+
+        ASSET="cloudslash_${OS}_${ARCH}.tar.gz"
+        BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "${TMP_DIR}"' EXIT
+
+        echo "Downloading CloudSlash ${TAG} (${ASSET})..."
+        if curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}" && \
+           curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"; then
+          EXPECTED="$(awk -v f="${ASSET}" '$2 == f { print $1 }' "${TMP_DIR}/checksums.txt")"
+          if [[ -z "${EXPECTED}" ]]; then
+            echo "::error::Checksum entry for ${ASSET} not found in checksums.txt"
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL="$(sha256sum "${TMP_DIR}/${ASSET}" | awk '{ print $1 }')"
+          else
+            ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ASSET}" | awk '{ print $1 }')"
+          fi
+          if [[ "${ACTUAL}" != "${EXPECTED}" ]]; then
+            echo "::error::SHA-256 checksum mismatch for ${ASSET} (expected ${EXPECTED}, got ${ACTUAL})"
+            exit 1
+          fi
+          tar -xzf "${TMP_DIR}/${ASSET}" -C "${TMP_DIR}"
+          install -m 0755 "${TMP_DIR}/cloudslash" "${BIN_DIR}/cloudslash"
+        elif command -v go >/dev/null 2>&1; then
+          echo "::warning::Release download failed for ${TAG}; falling back to building from source with Go"
+          git clone --depth 1 --branch "${TAG}" "https://github.com/${REPO}.git" "${TMP_DIR}/src"
+          (cd "${TMP_DIR}/src/cloudslash" && CGO_ENABLED=0 go build -o "${BIN_DIR}/cloudslash" ./cmd/cloudslash-cli)
+        else
+          echo "::error::Failed to download ${BASE_URL}/${ASSET} and Go is not available for source fallback"
+          exit 1
+        fi
+
+        ln -sf "${BIN_DIR}/cloudslash" "${BIN_DIR}/cs"
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+        "${BIN_DIR}/cs" --version
+
+    - name: Run CloudSlash
+      id: run-scan
+      shell: bash
+      env:
+        CS_MODE: ${{ inputs.mode }}
+        CS_PLAN_FILE: ${{ inputs.plan-file }}
+        CS_RULES: ${{ inputs.rules }}
+        CS_FAIL_ON: ${{ inputs.fail-on }}
+        CS_MAX_COST: ${{ inputs.max-cost }}
+        CS_PLUGINS: ${{ inputs.plugins }}
+        CS_REGION: ${{ inputs.region }}
+        CS_FORMAT: ${{ inputs.format }}
+        CS_TIMEOUT: ${{ inputs.timeout }}
+        CS_ALLOW_UNSIGNED: ${{ inputs.allow-unsigned }}
+      run: |
+        set -euo pipefail
+
+        if [[ "${CS_MODE}" == "plan" && -z "${CS_PLAN_FILE}" ]]; then
+          REPORT_FILE="${RUNNER_TEMP}/cloudslash-plan.json"
+          ARGS=(plan --file "${REPORT_FILE}")
+          if [[ -n "${CS_RULES}" ]]; then
+            ARGS+=(--rules "${CS_RULES}")
+          fi
+        else
+          case "${CS_FORMAT}" in
+            github-pr) EXT="md" ;;
+            sarif)     EXT="sarif" ;;
+            json)      EXT="json" ;;
+            *)         EXT="txt" ;;
+          esac
+          REPORT_FILE="${RUNNER_TEMP}/cloudslash-report.${EXT}"
+          ARGS=(
+            scan
+            --format "${CS_FORMAT}"
+            --fail-on "${CS_FAIL_ON}"
+            --timeout "${CS_TIMEOUT}"
+            --output "${REPORT_FILE}"
+          )
+          if [[ -n "${CS_PLAN_FILE}" ]]; then
+            ARGS+=(--plan "${CS_PLAN_FILE}")
+          fi
+          if [[ -n "${CS_RULES}" ]]; then
+            ARGS+=(--rules "${CS_RULES}")
+          fi
+          if [[ -n "${CS_MAX_COST}" ]]; then
+            ARGS+=(--max-cost "${CS_MAX_COST}")
+          fi
+          if [[ -n "${CS_PLUGINS}" ]]; then
+            ARGS+=(-p "${CS_PLUGINS}")
+          fi
+          if [[ -n "${CS_REGION}" ]]; then
+            ARGS+=(--region "${CS_REGION}")
+          fi
+          if [[ "${CS_ALLOW_UNSIGNED}" == "true" ]]; then
+            ARGS+=(--allow-unsigned)
+          fi
+        fi
+
+        echo "Running: cs ${ARGS[*]}"
+        set +e
+        cs "${ARGS[@]}"
+        EXIT_CODE=$?
+        set -e
+
+        echo "report-file=${REPORT_FILE}" >> "${GITHUB_OUTPUT}"
+        echo "exit-code=${EXIT_CODE}" >> "${GITHUB_OUTPUT}"
+
+        if [[ -f "${REPORT_FILE}" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          {
+            echo "## CloudSlash Horizon Report"
+            echo ""
+            if [[ "${CS_FORMAT}" == "github-pr" && "${CS_MODE}" != "plan" ]]; then
+              cat "${REPORT_FILE}"
+            else
+              echo '```'
+              head -n 200 "${REPORT_FILE}"
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+        fi
+
+    - name: Comment on Pull Request
+      if: ${{ always() && inputs.post-comment == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPORT_FILE: ${{ steps.run-scan.outputs.report-file }}
+        CS_FORMAT: ${{ inputs.format }}
+      run: |
+        set -euo pipefail
+        if [[ -z "${GH_TOKEN}" ]]; then
+          echo "::warning::post-comment is enabled but github-token is empty; skipping PR comment"
+          exit 0
+        fi
+        if [[ ! -f "${REPORT_FILE}" ]]; then
+          echo "::warning::Report file ${REPORT_FILE} not found; skipping PR comment"
+          exit 0
+        fi
+        PR_NUMBER="$(jq -r '.pull_request.number // empty' "${GITHUB_EVENT_PATH}")"
+        if [[ -z "${PR_NUMBER}" ]]; then
+          echo "::warning::Could not determine pull request number from event payload"
+          exit 0
+        fi
+
+        BODY_FILE="${RUNNER_TEMP}/cloudslash-pr-comment.md"
+        if [[ "${CS_FORMAT}" == "github-pr" ]]; then
+          {
+            echo "<!-- cloudslash-report -->"
+            cat "${REPORT_FILE}"
+          } > "${BODY_FILE}"
+        else
+          {
+            echo "<!-- cloudslash-report -->"
+            echo "### CloudSlash Horizon Report"
+            echo ""
+            echo '```'
+            head -n 200 "${REPORT_FILE}"
+            echo '```'
+          } > "${BODY_FILE}"
+        fi
+
+        gh pr comment "${PR_NUMBER}" --body-file "${BODY_FILE}"
+
+    - name: Fail on policy violation
+      if: ${{ always() && steps.run-scan.outputs.exit-code != '0' }}
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.run-scan.outputs.exit-code }}
+      run: |
+        echo "::error::CloudSlash exited with code ${EXIT_CODE} (policy or scan gate failed)"
+        exit "${EXIT_CODE}"

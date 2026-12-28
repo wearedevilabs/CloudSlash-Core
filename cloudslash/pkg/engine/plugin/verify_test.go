@@ -368,6 +368,48 @@ func TestPinnedPublicKey(t *testing.T) {
 	}
 }
 
+func TestPinnedPublicKey_DefaultFallback(t *testing.T) {
+	origDefault := DefaultRegistryPublicKey
+	t.Cleanup(func() { DefaultRegistryPublicKey = origDefault })
+
+	envPub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultPub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	envB64 := base64.StdEncoding.EncodeToString(envPub)
+	defaultB64 := base64.StdEncoding.EncodeToString(defaultPub)
+
+	// Empty env + empty default returns (nil, false).
+	DefaultRegistryPublicKey = ""
+	t.Setenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY", "")
+	if key, ok := getPinnedPublicKey(); ok || key != nil {
+		t.Fatalf("empty env and default: got (%v, %v), want (nil, false)", key, ok)
+	}
+
+	// Empty env + valid default returns default key.
+	DefaultRegistryPublicKey = defaultB64
+	if key, ok := getPinnedPublicKey(); !ok || string(key) != string(defaultPub) {
+		t.Fatalf("default fallback failed: ok=%v keyMatch=%v", ok, string(key) == string(defaultPub))
+	}
+
+	// Env var overrides default key.
+	t.Setenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY", envB64)
+	if key, ok := getPinnedPublicKey(); !ok || string(key) != string(envPub) {
+		t.Fatalf("env override failed: ok=%v keyMatch=%v", ok, string(key) == string(envPub))
+	}
+
+	// Explicit invalid env var must not fall back to default.
+	t.Setenv("CLOUDSLASH_REGISTRY_PUBLIC_KEY", "not-valid-base64!!!")
+	if key, ok := getPinnedPublicKey(); ok || key != nil {
+		t.Fatalf("invalid env should fail closed: got (%v, %v), want (nil, false)", key, ok)
+	}
+}
+
 func TestGetCacheDirectory(t *testing.T) {
 	dir := getCacheDirectory()
 	if dir == "" {
