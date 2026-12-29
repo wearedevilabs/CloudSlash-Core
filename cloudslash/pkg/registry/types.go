@@ -6,11 +6,17 @@
 // remote GitHub-hosted registry without requiring Go on the end-user machine.
 package registry
 
-// DefaultRegistryURL points to the raw registry index on GitHub.
-const DefaultRegistryURL = "https://raw.githubusercontent.com/cloudslash/cloudslash-registry/main/registry.json"
+// DefaultRegistryURL points to the raw policy registry index on GitHub.
+const DefaultRegistryURL = "https://raw.githubusercontent.com/wearedevilabs/cloudslash-policies/main/registry.json"
 
-// DefaultBaseURL is the raw content root for downloading individual files.
-const DefaultBaseURL = "https://raw.githubusercontent.com/cloudslash/cloudslash-registry/main"
+// DefaultBaseURL is the raw content root for downloading individual policy files.
+const DefaultBaseURL = "https://raw.githubusercontent.com/wearedevilabs/cloudslash-policies/main"
+
+// DefaultPluginsRegistryURL points to the raw plugin catalog index on GitHub.
+const DefaultPluginsRegistryURL = "https://raw.githubusercontent.com/wearedevilabs/cloudslash-plugins/main/registry.json"
+
+// DefaultPluginsBaseURL is the raw content root for downloading plugin files.
+const DefaultPluginsBaseURL = "https://raw.githubusercontent.com/wearedevilabs/cloudslash-plugins/main"
 
 // PackageType discriminates between policies (YAML) and plugins (binaries).
 type PackageType string

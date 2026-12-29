@@ -25,10 +25,20 @@ type Client struct {
 }
 
 // NewClient creates a registry client with sensible defaults.
+// CLOUDSLASH_REGISTRY_URL and CLOUDSLASH_REGISTRY_BASE_URL may override the
+// default GitHub-hosted policy registry endpoints.
 func NewClient() *Client {
+	registryURL := strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_URL"))
+	if registryURL == "" {
+		registryURL = DefaultRegistryURL
+	}
+	baseURL := strings.TrimSpace(os.Getenv("CLOUDSLASH_REGISTRY_BASE_URL"))
+	if baseURL == "" {
+		baseURL = DefaultBaseURL
+	}
 	return &Client{
-		registryURL: DefaultRegistryURL,
-		baseURL:     DefaultBaseURL,
+		registryURL: registryURL,
+		baseURL:     strings.TrimRight(baseURL, "/"),
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
@@ -38,6 +48,12 @@ func NewClient() *Client {
 // WithRegistryURL overrides the default registry index URL (useful for testing).
 func (c *Client) WithRegistryURL(url string) *Client {
 	c.registryURL = url
+	return c
+}
+
+// WithBaseURL overrides the default raw content base URL (useful for testing).
+func (c *Client) WithBaseURL(url string) *Client {
+	c.baseURL = strings.TrimRight(url, "/")
 	return c
 }
 

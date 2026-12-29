@@ -266,6 +266,12 @@ def main() -> None:
                 "service": "compute",
                 "region": "us-east-1",
                 "cost_monthly": 0,
+                # Optional waste finding fields (set is_waste=True only with real evidence):
+                # "is_waste": False,
+                # "waste_reason": "",
+                # "risk_score": 0,
+                # "suggested_action": "",
+                # "projected_savings_usd": 0,
                 "tags": {"env": "dev"},
                 "properties": {
                     "state": "running",
@@ -273,6 +279,8 @@ def main() -> None:
                 },
             }
         ],
+        # Optional top-level findings referencing resources by resource_id or crn:
+        # "findings": [],
     }
     print(json.dumps(payload, indent=2))
 
@@ -304,6 +312,12 @@ const payload = {
       service: "compute",
       region: "us-east-1",
       cost_monthly: 0,
+      // Optional waste finding fields (set is_waste: true only with real evidence):
+      // is_waste: false,
+      // waste_reason: "",
+      // risk_score: 0,
+      // suggested_action: "",
+      // projected_savings_usd: 0,
       tags: { env: "dev" },
       properties: {
         state: "running",
@@ -311,6 +325,8 @@ const payload = {
       },
     },
   ],
+  // Optional top-level findings referencing resources by resource_id or crn:
+  // findings: [],
 };
 
 console.log(JSON.stringify(payload, null, 2));
@@ -346,7 +362,8 @@ cat <<EOF
         "source_note": "starter sample — replace with real API data"
       }
     }
-  ]
+  ],
+  "findings": []
 }
 EOF
 `, opts.Name, envPrefix, envPrefix, opts.NameLower)
@@ -377,6 +394,10 @@ The plugin prints a single JSON object to stdout matching the CloudSlash
 `+"`runtime/script`"+` contract and exits `+"`0`"+`. Diagnostics go to stderr.
 Config values passed via CloudSlash arrive as `+"`CLOUDSLASH_<UPPERCASE_KEY>`"+`
 environment variables (for example `+"`CLOUDSLASH_%s_TOKEN`"+`).
+
+Optional waste findings can be emitted inline on each resource (`+"`is_waste`"+`,
+`+"`waste_reason`"+`, `+"`risk_score`"+`, `+"`suggested_action`"+`, `+"`projected_savings_usd`"+`)
+or in a top-level `+"`findings`"+` array referencing `+"`resource_id`"+` or `+"`crn`"+`.
 
 ## Validate & Test Locally
 
