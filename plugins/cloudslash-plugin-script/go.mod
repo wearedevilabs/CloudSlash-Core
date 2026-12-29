@@ -3,8 +3,8 @@ module github.com/DrSkyle/cloudslash-plugin-script
 go 1.26.3
 
 require (
-	github.com/wearedevilabs/cloudslash-plugin-sdk v1.1.0-beta.1
 	github.com/hashicorp/go-plugin v1.7.0
+	github.com/wearedevilabs/cloudslash-plugin-sdk v1.0.0
 )
 
 require (

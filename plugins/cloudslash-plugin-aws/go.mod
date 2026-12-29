@@ -3,7 +3,6 @@ module github.com/DrSkyle/cloudslash-plugin-aws
 go 1.26.3
 
 require (
-	github.com/wearedevilabs/cloudslash-plugin-sdk v1.1.0-beta.1
 	github.com/aws/aws-sdk-go-v2 v1.46.0
 	github.com/aws/aws-sdk-go-v2/config v1.32.25
 	github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.41.10
@@ -23,6 +22,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/wafv2 v1.82.0
 	github.com/aws/smithy-go v1.28.1
 	github.com/hashicorp/go-plugin v1.7.0
+	github.com/wearedevilabs/cloudslash-plugin-sdk v1.0.0
 	gopkg.in/ini.v1 v1.67.2
 )
 
