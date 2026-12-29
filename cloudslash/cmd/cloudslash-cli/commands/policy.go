@@ -12,14 +12,19 @@ import (
 	"strings"
 
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/policy"
+	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/snap"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 var (
-	policyTestJSON  bool
-	policyInitForce bool
+	policyTestJSON        bool
+	policyTestSnapshot    string
+	policyTestFixtures    string
+	policyTestFailOnBlock bool
+	policyInitForce       bool
 )
 
 var PolicyCmd = &cobra.Command{
@@ -52,7 +57,7 @@ var policyValidateCmd = &cobra.Command{
 
 var policyTestCmd = &cobra.Command{
 	Use:   "test <rules.yaml>",
-	Short: "Compile and evaluate CEL policies against the latest scan snapshot",
+	Short: "Compile and evaluate CEL policies against a snapshot or fixture file",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runPolicyTest,
 }
@@ -67,6 +72,9 @@ var policyLintCmd = &cobra.Command{
 func init() {
 	policyInitCmd.Flags().BoolVar(&policyInitForce, "force", false, "Overwrite existing ~/.cloudslash/policies/default.yaml")
 	policyTestCmd.Flags().BoolVar(&policyTestJSON, "json", false, "Emit machine-readable JSON policy test report")
+	policyTestCmd.Flags().StringVar(&policyTestSnapshot, "snapshot", "", "Evaluate against a snapshot file (.json or gob .snap) instead of ~/.cloudslash/graph.snap")
+	policyTestCmd.Flags().StringVar(&policyTestFixtures, "fixtures", "", "Evaluate against a YAML fixture test file (tests.yaml)")
+	policyTestCmd.Flags().BoolVar(&policyTestFailOnBlock, "fail-on-block", false, "Exit non-zero if any blocking rule matches one or more nodes in the snapshot")
 
 	PolicyCmd.AddCommand(policyInitCmd)
 	PolicyCmd.AddCommand(policyListCmd)
@@ -268,6 +276,30 @@ func validatePolicyRule(eng *policy.CELEngine, r policy.DynamicRule) []string {
 	return issues
 }
 
+type policyFixtureFile struct {
+	Cases []policyFixtureCase `yaml:"cases"`
+}
+
+type policyFixtureCase struct {
+	Name     string            `yaml:"name"`
+	Rule     string            `yaml:"rule"`
+	Hit      bool              `yaml:"hit"`
+	Cost     float64           `yaml:"cost"`
+	Provider string            `yaml:"provider"`
+	Kind     string            `yaml:"kind"`
+	Region   string            `yaml:"region"`
+	Tags     map[string]string `yaml:"tags"`
+	Props    map[string]any    `yaml:"props"`
+}
+
+type policyFixtureResult struct {
+	Name     string `json:"name"`
+	Rule     string `json:"rule"`
+	Expected bool   `json:"expected"`
+	Matched  bool   `json:"matched"`
+	Pass     bool   `json:"pass"`
+}
+
 func runPolicyTest(cmd *cobra.Command, args []string) error {
 	ok := lipgloss.NewStyle().Foreground(lipgloss.Color("#4E876A")).Bold(true)
 	warnStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#C29B38")).Bold(true)
@@ -296,34 +328,141 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("CEL compilation failed: %w", err)
 	}
 
-	home, _ := os.UserHomeDir()
-	cacheDir := filepath.Join(home, ".cloudslash")
-	g, meta, loadErr := snap.Load(cacheDir)
-	if loadErr != nil {
-		return fmt.Errorf("failed to load snapshot: %w", loadErr)
-	}
-	if g == nil {
-		return fmt.Errorf("no snapshot available: run 'cs scan' or 'cs tui' first")
-	}
-	sourceLabel := fmt.Sprintf("Snapshot from %s", meta.SavedAt.Format("2006-01-02 15:04"))
+	runSnapshot := policyTestFixtures == "" || policyTestSnapshot != ""
+	runFixtures := policyTestFixtures != ""
 
-	nodeCount := 0
-	ruleMatches := make(map[string][]string, len(rules))
-	ctx := context.Background()
-
-	g.Mu.RLock()
-	for n := range g.GetNodes() {
-		nodeCount++
-		evalCtx := policy.EvalContextFromNode(n)
-		matched, evalErr := eng.Evaluate(ctx, evalCtx)
-		if evalErr != nil {
-			continue
+	var fixtureResults []policyFixtureResult
+	fixtureFailed := 0
+	if runFixtures {
+		raw, err := os.ReadFile(policyTestFixtures)
+		if err != nil {
+			return fmt.Errorf("failed to read fixtures %s: %w", policyTestFixtures, err)
 		}
-		for _, m := range matched {
-			ruleMatches[m.ID] = append(ruleMatches[m.ID], evalCtx.ID)
+		var fx policyFixtureFile
+		if err := yaml.Unmarshal(raw, &fx); err != nil {
+			return fmt.Errorf("failed to parse fixtures %s: %w", policyTestFixtures, err)
+		}
+		if len(fx.Cases) == 0 {
+			return fmt.Errorf("no test cases found in %s", policyTestFixtures)
+		}
+		ruleByID := make(map[string]policy.DynamicRule, len(rules))
+		for _, r := range rules {
+			ruleByID[r.ID] = r
+		}
+		ctx := context.Background()
+		for _, tc := range fx.Cases {
+			provider := strings.ToLower(strings.TrimSpace(tc.Provider))
+			if provider == "" {
+				if r, exists := ruleByID[tc.Rule]; exists && len(r.Providers) > 0 {
+					provider = r.Providers[0]
+				}
+			}
+			kind := strings.TrimSpace(tc.Kind)
+			if kind == "" {
+				kind = "any"
+			}
+			region := strings.TrimSpace(tc.Region)
+			if region == "" {
+				region = "global"
+			}
+			evalCtx := policy.EvaluationContext{
+				ID:       "fixture:" + tc.Name,
+				Kind:     kind,
+				Provider: provider,
+				Region:   region,
+				Cost:     tc.Cost,
+				Tags:     tc.Tags,
+				Props:    tc.Props,
+			}
+			matches, evalErr := eng.Evaluate(ctx, evalCtx)
+			if evalErr != nil {
+				return fmt.Errorf("fixture %q evaluation failed: %w", tc.Name, evalErr)
+			}
+			matched := false
+			for _, m := range matches {
+				if m.ID == tc.Rule {
+					matched = true
+					break
+				}
+			}
+			pass := matched == tc.Hit
+			if !pass {
+				fixtureFailed++
+			}
+			fixtureResults = append(fixtureResults, policyFixtureResult{
+				Name:     tc.Name,
+				Rule:     tc.Rule,
+				Expected: tc.Hit,
+				Matched:  matched,
+				Pass:     pass,
+			})
 		}
 	}
-	g.Mu.RUnlock()
+
+	var (
+		sourceLabel  string
+		nodeCount    int
+		totalMatches int
+		ruleMatches  map[string][]string
+		blockedRules []string
+	)
+	if runSnapshot {
+		var (
+			g       *graph.Graph
+			meta    *snap.Metadata
+			loadErr error
+		)
+		if policyTestSnapshot != "" {
+			if strings.EqualFold(filepath.Ext(policyTestSnapshot), ".json") {
+				g, meta, loadErr = snap.LoadJSONFile(policyTestSnapshot)
+			} else {
+				g, meta, loadErr = snap.LoadFile(policyTestSnapshot)
+			}
+			if loadErr != nil {
+				return fmt.Errorf("failed to load snapshot %s: %w", policyTestSnapshot, loadErr)
+			}
+			sourceLabel = fmt.Sprintf("Snapshot file %s", policyTestSnapshot)
+			if meta != nil && !meta.SavedAt.IsZero() {
+				sourceLabel = fmt.Sprintf("Snapshot file %s (%s)", policyTestSnapshot, meta.SavedAt.Format("2006-01-02 15:04"))
+			}
+		} else {
+			home, _ := os.UserHomeDir()
+			cacheDir := filepath.Join(home, ".cloudslash")
+			g, meta, loadErr = snap.Load(cacheDir)
+			if loadErr != nil {
+				return fmt.Errorf("failed to load snapshot: %w", loadErr)
+			}
+			if g == nil {
+				return fmt.Errorf("no snapshot available: run 'cs scan' or pass --snapshot <path>")
+			}
+			sourceLabel = fmt.Sprintf("Snapshot from %s", meta.SavedAt.Format("2006-01-02 15:04"))
+		}
+
+		ruleMatches = make(map[string][]string, len(rules))
+		ctx := context.Background()
+
+		g.Mu.RLock()
+		for n := range g.GetNodes() {
+			nodeCount++
+			evalCtx := policy.EvalContextFromNode(n)
+			matched, evalErr := eng.Evaluate(ctx, evalCtx)
+			if evalErr != nil {
+				continue
+			}
+			for _, m := range matched {
+				ruleMatches[m.ID] = append(ruleMatches[m.ID], evalCtx.ID)
+			}
+		}
+		g.Mu.RUnlock()
+
+		for _, r := range rules {
+			crns := ruleMatches[r.ID]
+			totalMatches += len(crns)
+			if len(crns) > 0 && r.Action == "block" {
+				blockedRules = append(blockedRules, fmt.Sprintf("%s (%d)", r.ID, len(crns)))
+			}
+		}
+	}
 
 	if policyTestJSON {
 		type jsonRuleResult struct {
@@ -335,70 +474,96 @@ func runPolicyTest(cmd *cobra.Command, args []string) error {
 			SampleCRNs []string `json:"sample_crns,omitempty"`
 		}
 		out := struct {
-			File       string           `json:"file"`
-			Source     string           `json:"source"`
-			NodeCount  int              `json:"node_count"`
-			TotalMatch int              `json:"total_matches"`
-			Rules      []jsonRuleResult `json:"rules"`
+			File           string                `json:"file"`
+			Source         string                `json:"source,omitempty"`
+			NodeCount      int                   `json:"node_count"`
+			TotalMatch     int                   `json:"total_matches"`
+			Rules          []jsonRuleResult      `json:"rules,omitempty"`
+			Fixtures       []policyFixtureResult `json:"fixtures,omitempty"`
+			FixturesFailed int                   `json:"fixtures_failed,omitempty"`
 		}{
-			File:      args[0],
-			Source:    sourceLabel,
-			NodeCount: nodeCount,
+			File:           args[0],
+			Source:         sourceLabel,
+			NodeCount:      nodeCount,
+			TotalMatch:     totalMatches,
+			Fixtures:       fixtureResults,
+			FixturesFailed: fixtureFailed,
 		}
-		for _, r := range rules {
-			crns := ruleMatches[r.ID]
-			out.TotalMatch += len(crns)
-			sample := crns
-			if len(sample) > 10 {
-				sample = sample[:10]
+		if runSnapshot {
+			for _, r := range rules {
+				crns := ruleMatches[r.ID]
+				sample := crns
+				if len(sample) > 10 {
+					sample = sample[:10]
+				}
+				out.Rules = append(out.Rules, jsonRuleResult{
+					ID:         r.ID,
+					Action:     r.Action,
+					Severity:   r.Severity,
+					Expression: r.Condition,
+					MatchCount: len(crns),
+					SampleCRNs: sample,
+				})
 			}
-			out.Rules = append(out.Rules, jsonRuleResult{
-				ID:         r.ID,
-				Action:     r.Action,
-				Severity:   r.Severity,
-				Expression: r.Condition,
-				MatchCount: len(crns),
-				SampleCRNs: sample,
-			})
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(out)
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+	} else {
+		if runFixtures {
+			fmt.Printf("  Evaluating %d fixture case(s) from %s\n\n", len(fixtureResults), policyTestFixtures)
+			for _, fr := range fixtureResults {
+				if fr.Pass {
+					fmt.Printf("  %s %-32s %s\n", ok.Render("[PASS]"), fr.Name, dim.Render(fmt.Sprintf("rule=%s hit=%v", fr.Rule, fr.Matched)))
+				} else {
+					fmt.Printf("  %s %-32s %s\n", errStyle.Render("[FAIL]"), fr.Name, dim.Render(fmt.Sprintf("rule=%s matched=%v want=%v", fr.Rule, fr.Matched, fr.Expected)))
+				}
+			}
+			fmt.Println()
+		}
+
+		if runSnapshot {
+			fmt.Printf("  Evaluating %d compiled CEL rule(s) against %d node(s)\n", len(rules), nodeCount)
+			fmt.Printf("  %s\n\n", dim.Render(sourceLabel))
+
+			for _, rule := range rules {
+				crns := ruleMatches[rule.ID]
+				badge := ok.Render("[PASS] ")
+				if len(crns) > 0 && rule.Action == "block" {
+					badge = errStyle.Render("[BLOCK]")
+				} else if len(crns) > 0 && rule.Action == "audit" {
+					badge = dim.Render("[AUDIT]")
+				} else if len(crns) > 0 {
+					badge = warnStyle.Render("[WARN] ")
+				}
+
+				fmt.Printf("  %s %-28s %s\n", badge, rule.ID,
+					dim.Render(fmt.Sprintf("%d node(s) matched", len(crns))))
+				limit := 3
+				if len(crns) < limit {
+					limit = len(crns)
+				}
+				for _, crn := range crns[:limit] {
+					fmt.Printf("            %s\n", dim.Render("→ "+crn))
+				}
+				if len(crns) > limit {
+					fmt.Printf("            %s\n", dim.Render(fmt.Sprintf("… and %d more", len(crns)-limit)))
+				}
+			}
+
+			fmt.Println()
+			fmt.Printf("  Total: %d CEL rule match(es) across %d node(s)\n", totalMatches, nodeCount)
+		}
 	}
 
-	fmt.Printf("  Evaluating %d compiled CEL rule(s) against %d node(s)\n", len(rules), nodeCount)
-	fmt.Printf("  %s\n\n", dim.Render(sourceLabel))
-
-	totalMatches := 0
-	for _, rule := range rules {
-		crns := ruleMatches[rule.ID]
-		totalMatches += len(crns)
-
-		badge := ok.Render("[PASS] ")
-		if len(crns) > 0 && rule.Action == "block" {
-			badge = errStyle.Render("[BLOCK]")
-		} else if len(crns) > 0 && rule.Action == "audit" {
-			badge = dim.Render("[AUDIT]")
-		} else if len(crns) > 0 {
-			badge = warnStyle.Render("[WARN] ")
-		}
-
-		fmt.Printf("  %s %-28s %s\n", badge, rule.ID,
-			dim.Render(fmt.Sprintf("%d node(s) matched", len(crns))))
-		limit := 3
-		if len(crns) < limit {
-			limit = len(crns)
-		}
-		for _, crn := range crns[:limit] {
-			fmt.Printf("            %s\n", dim.Render("→ "+crn))
-		}
-		if len(crns) > limit {
-			fmt.Printf("            %s\n", dim.Render(fmt.Sprintf("… and %d more", len(crns)-limit)))
-		}
+	if fixtureFailed > 0 {
+		return fmt.Errorf("%d policy fixture case(s) failed", fixtureFailed)
 	}
-
-	fmt.Println()
-	fmt.Printf("  Total: %d CEL rule match(es) across %d node(s)\n", totalMatches, nodeCount)
+	if policyTestFailOnBlock && len(blockedRules) > 0 {
+		return fmt.Errorf("blocking policy rule(s) matched: %s", strings.Join(blockedRules, ", "))
+	}
 	return nil
 }
 

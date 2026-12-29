@@ -231,6 +231,21 @@ func (p *ScanningPhase) scanProviderRegion(ctx context.Context, provider interfa
 				}
 			}
 		}
+
+		// Process findings emitted by provider/script plugins
+		for _, f := range resp.Findings {
+			if f == nil || strings.TrimSpace(f.Crn) == "" {
+				continue
+			}
+			fcrn, err := crn.Parse(f.Crn)
+			if err != nil {
+				if p.config.Logger != nil {
+					p.config.Logger.Warn("Failed to parse finding CRN", "crn", f.Crn, "error", err)
+				}
+				continue
+			}
+			p.applyFinding(fcrn, f)
+		}
 	}
 
 	return nil
@@ -254,11 +269,18 @@ func (p *ScanningPhase) processNode(pNode *proto.Node) error {
 		return fmt.Errorf("invalid CRN: %w", err)
 	}
 
+	cost := pNode.Cost
+	if cost == 0 {
+		if v, ok := props["cost_monthly"].(float64); ok && v > 0 {
+			cost = v
+		}
+	}
+
 	// Create node
 	node := &graph.Node{
 		CRN:        id,
 		Properties: props,
-		Cost:       pNode.Cost,
+		Cost:       cost,
 	}
 
 	// Add to graph
@@ -279,6 +301,63 @@ func (p *ScanningPhase) processNode(pNode *proto.Node) error {
 	}
 
 	return nil
+}
+
+func (p *ScanningPhase) applyFinding(fcrn crn.CRN, f *proto.Finding) {
+	if p.config.Graph == nil || f == nil {
+		return
+	}
+	p.config.Graph.Mu.Lock()
+	defer p.config.Graph.Mu.Unlock()
+
+	idx, ok := p.config.Graph.Store.GetNodeID(fcrn)
+	if !ok {
+		return
+	}
+	n := p.config.Graph.Store.GetNode(idx)
+	if n == nil {
+		return
+	}
+	if n.Properties == nil {
+		n.Properties = make(map[string]interface{})
+	}
+
+	risk := int(f.RiskScore)
+	if risk > n.RiskScore {
+		n.RiskScore = risk
+	}
+	if f.IsWaste {
+		n.IsWaste = true
+		n.Properties["is_waste"] = true
+	} else {
+		n.Properties["security_finding"] = true
+	}
+	n.Properties["has_finding"] = true
+
+	reason := strings.TrimSpace(f.Reason)
+	if reason != "" {
+		if n.WasteReason == "" {
+			n.WasteReason = reason
+		} else if !strings.Contains(n.WasteReason, reason) {
+			n.WasteReason += " | " + reason
+		}
+		n.Properties["reason"] = n.WasteReason
+		n.Properties["Reason"] = n.WasteReason
+	}
+	if act := strings.TrimSpace(f.SuggestedAction); act != "" {
+		if existing, _ := n.Properties["suggested_action"].(string); existing == "" || act == "delete" || act == "terminate" {
+			n.Properties["suggested_action"] = act
+		}
+	}
+	if f.ProjectedSavingsUsd > 0 {
+		prev, _ := n.Properties["projected_savings_usd"].(float64)
+		if f.ProjectedSavingsUsd > prev {
+			n.Properties["projected_savings_usd"] = f.ProjectedSavingsUsd
+		}
+		if n.Cost == 0 {
+			n.Cost = f.ProjectedSavingsUsd
+		}
+	}
 }
 
 // ProviderLoaderFunc defines a function type for loading providers

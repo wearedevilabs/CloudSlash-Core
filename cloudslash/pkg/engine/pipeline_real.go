@@ -707,8 +707,13 @@ func (e *Engine) scanSingleRegionInternal(ctx context.Context, provider *rawPlug
 				Traits:     extractTraitsFromProps(props),
 			}
 
-			// We need to set Cost if present
+			// Preserve explicit node cost; fall back to cost_monthly for older script runtimes.
 			node.Cost = pNode.Cost
+			if node.Cost == 0 {
+				if v, ok := props["cost_monthly"].(float64); ok && v > 0 {
+					node.Cost = v
+				}
+			}
 
 			// Let's use internal method if available, or just replicate AddNode logic safely
 			e.Graph.Mu.Lock()

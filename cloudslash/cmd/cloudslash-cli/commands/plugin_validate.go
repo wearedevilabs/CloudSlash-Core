@@ -626,12 +626,93 @@ func validateScriptJSONOutput(out []byte, report *PluginValidationReport) {
 			}
 		}
 
+		if rawWaste, ok := obj["is_waste"]; ok && string(bytes.TrimSpace(rawWaste)) != "null" {
+			var isWaste bool
+			if err := json.Unmarshal(rawWaste, &isWaste); err != nil {
+				report.addError(prefix+".is_waste", "'is_waste' must be a boolean")
+			}
+		}
+		if rawReason, ok := obj["waste_reason"]; ok && string(bytes.TrimSpace(rawReason)) != "null" {
+			var reason string
+			if err := json.Unmarshal(rawReason, &reason); err != nil {
+				report.addError(prefix+".waste_reason", "'waste_reason' must be a string")
+			}
+		}
+		if rawRisk, ok := obj["risk_score"]; ok && string(bytes.TrimSpace(rawRisk)) != "null" {
+			var risk int
+			if err := json.Unmarshal(rawRisk, &risk); err != nil || risk < 0 || risk > 100 {
+				report.addError(prefix+".risk_score", "'risk_score' must be an integer between 0 and 100")
+			}
+		}
+		if rawAction, ok := obj["suggested_action"]; ok && string(bytes.TrimSpace(rawAction)) != "null" {
+			var act string
+			if err := json.Unmarshal(rawAction, &act); err != nil {
+				report.addError(prefix+".suggested_action", "'suggested_action' must be a string")
+			}
+		}
+		if rawSavings, ok := obj["projected_savings_usd"]; ok && string(bytes.TrimSpace(rawSavings)) != "null" {
+			var savings float64
+			if err := json.Unmarshal(rawSavings, &savings); err != nil {
+				report.addError(prefix+".projected_savings_usd", "'projected_savings_usd' must be a number")
+			} else if math.IsNaN(savings) || math.IsInf(savings, 0) || savings < 0 {
+				report.addError(prefix+".projected_savings_usd", "'projected_savings_usd' must be a finite non-negative number")
+			}
+		}
+
 		if strings.TrimSpace(id) != "" && strings.TrimSpace(resType) != "" {
 			key := strings.Join([]string{provider, region, service, resType, account, id}, ":")
 			if prev, exists := seen[key]; exists {
 				report.addWarning(prefix, fmt.Sprintf("duplicate resource identity %q (same as resources[%d]; runtime deduplicates silently)", key, prev))
 			} else {
 				seen[key] = i
+			}
+		}
+	}
+
+	if rawFindings, ok := root["findings"]; ok && string(bytes.TrimSpace(rawFindings)) != "null" {
+		var findings []json.RawMessage
+		if err := json.Unmarshal(rawFindings, &findings); err != nil {
+			report.addError("output.findings", "field 'findings' must be a JSON array")
+			return
+		}
+		for i, item := range findings {
+			prefix := fmt.Sprintf("findings[%d]", i)
+			var f map[string]json.RawMessage
+			if err := json.Unmarshal(item, &f); err != nil || f == nil {
+				report.addError(prefix, "each finding must be a JSON object")
+				continue
+			}
+			var fCRN, fResID string
+			if raw, ok := f["crn"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+				if err := json.Unmarshal(raw, &fCRN); err != nil {
+					report.addError(prefix+".crn", "'crn' must be a string")
+				}
+			}
+			if raw, ok := f["resource_id"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+				if err := json.Unmarshal(raw, &fResID); err != nil {
+					report.addError(prefix+".resource_id", "'resource_id' must be a string")
+				}
+			}
+			if strings.TrimSpace(fCRN) == "" && strings.TrimSpace(fResID) == "" {
+				report.addError(prefix, "each finding must specify 'resource_id' or 'crn'")
+			}
+			if raw, ok := f["is_waste"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+				var b bool
+				if err := json.Unmarshal(raw, &b); err != nil {
+					report.addError(prefix+".is_waste", "'is_waste' must be a boolean")
+				}
+			}
+			if raw, ok := f["risk_score"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+				var risk int
+				if err := json.Unmarshal(raw, &risk); err != nil || risk < 0 || risk > 100 {
+					report.addError(prefix+".risk_score", "'risk_score' must be an integer between 0 and 100")
+				}
+			}
+			if raw, ok := f["projected_savings_usd"]; ok && string(bytes.TrimSpace(raw)) != "null" {
+				var savings float64
+				if err := json.Unmarshal(raw, &savings); err != nil || math.IsNaN(savings) || math.IsInf(savings, 0) || savings < 0 {
+					report.addError(prefix+".projected_savings_usd", "'projected_savings_usd' must be a finite non-negative number")
+				}
 			}
 		}
 	}
