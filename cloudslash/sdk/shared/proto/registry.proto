@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package cloudslash.registry.v1;
 
-option go_package = "github.com/DrSkyle/cloudslash-plugin-sdk/shared/registryproto";
+option go_package = "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/registryproto";
 
 import "google/api/annotations.proto";
 

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 )
 

@@ -42,7 +42,7 @@ func SourceProject(ctx context.Context, options SourceOptions, edits map[string]
 	if err != nil {
 		return nil, err
 	}
-	if err := mod.AddReplace("github.com/DrSkyle/cloudslash-plugin-sdk", "", "./sdk", ""); err != nil {
+	if err := mod.AddReplace("github.com/wearedevilabs/cloudslash-plugin-sdk", "", "./sdk", ""); err != nil {
 		return nil, err
 	}
 	files["go.mod"], err = mod.Format()

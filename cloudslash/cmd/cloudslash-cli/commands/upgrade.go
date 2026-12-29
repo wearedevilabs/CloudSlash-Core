@@ -86,8 +86,8 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 		resolved, _ := filepath.EvalSymlinks(execPath)
 		if strings.Contains(resolved, "/Cellar/cloudslash/") || strings.Contains(resolved, "/homebrew/Cellar/cloudslash/") {
 			if !upgradeCheck {
-				fmt.Println(dim.Render("  Homebrew installation detected — running 'brew upgrade drskyle/tap/cloudslash'..."))
-				brewCmd := exec.CommandContext(cmd.Context(), "brew", "upgrade", "drskyle/tap/cloudslash")
+				fmt.Println(dim.Render("  Homebrew installation detected — running 'brew upgrade wearedevilabs/tap/cloudslash'..."))
+				brewCmd := exec.CommandContext(cmd.Context(), "brew", "upgrade", "wearedevilabs/tap/cloudslash")
 				brewCmd.Stdout = os.Stdout
 				brewCmd.Stderr = os.Stderr
 				return brewCmd.Run()
@@ -138,7 +138,7 @@ func runUpgrade(cmd *cobra.Command, args []string) error {
 
 	if upgradeCheck {
 		fmt.Println()
-		fmt.Println(dim.Render("  Run 'cs upgrade' (or 'brew upgrade drskyle/tap/cloudslash') to install."))
+		fmt.Println(dim.Render("  Run 'cs upgrade' (or 'brew upgrade wearedevilabs/tap/cloudslash') to install."))
 		return nil
 	}
 

@@ -12,7 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 // RenderDetail returns a ViewModel and available Actions for a resource.

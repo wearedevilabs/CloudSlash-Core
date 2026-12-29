@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	v3 "github.com/DrSkyle/cloudslash-plugin-sdk/shared/v3"
+	v3 "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/v3"
 )
 
 func sourceSDK(t *testing.T) string {

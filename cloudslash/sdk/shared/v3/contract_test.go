@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 func sourceCapability() Capability {

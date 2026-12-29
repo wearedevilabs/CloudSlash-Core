@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph/kv"
 	"github.com/DrSkyle/cloudslash/v2/pkg/sys/intern"

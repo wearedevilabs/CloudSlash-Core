@@ -4,14 +4,13 @@ go 1.26.3
 
 // The Plugin SDK is a separate Apache 2.0 module. During development the core
 // resolves it from the local ./sdk directory. In production the SDK is published
-// as github.com/DrSkyle/cloudslash-plugin-sdk and consumed by third-party plugins.
-replace github.com/DrSkyle/cloudslash-plugin-sdk => ./sdk
+// as github.com/wearedevilabs/cloudslash-plugin-sdk and consumed by third-party plugins.
+replace github.com/wearedevilabs/cloudslash-plugin-sdk => ./sdk
 
 require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.2.0
 	charm.land/lipgloss/v2 v2.1.1
-	github.com/DrSkyle/cloudslash-plugin-sdk v0.0.0-00010101000000-000000000000
 	github.com/RoaringBitmap/roaring v1.9.4
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/lipgloss v1.1.0
@@ -31,6 +30,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
+	github.com/wearedevilabs/cloudslash-plugin-sdk v1.0.0
 	github.com/zclconf/go-cty v1.16.4
 	go.opentelemetry.io/otel v1.45.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.44.0
@@ -181,7 +181,7 @@ require (
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/mod v0.41.0
 	golang.org/x/net v0.59.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.42.0 // indirect
 	golang.org/x/tools v0.50.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect

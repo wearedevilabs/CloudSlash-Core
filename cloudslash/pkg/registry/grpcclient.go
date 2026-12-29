@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
-	regpb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/registryproto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
+	regpb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/registryproto"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"

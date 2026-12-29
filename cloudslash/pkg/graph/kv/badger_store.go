@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	gproto "github.com/DrSkyle/cloudslash/v2/pkg/graph/proto/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/sys/intern"

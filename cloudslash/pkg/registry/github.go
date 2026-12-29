@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 // manifestLocations are the paths probed, in order, inside a plugin's GitHub

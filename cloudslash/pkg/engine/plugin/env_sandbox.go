@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 // safeBaseEnvKeys is the strict OS/runtime baseline every isolated plugin

@@ -36,12 +36,12 @@ The core is a network-facing visibility and governance engine. If you run a modi
 
 ## Plugin SDK (Apache-2.0)
 
-The SDK lives in the Go module `github.com/DrSkyle/cloudslash-plugin-sdk`, located at `./sdk`. It contains the protocol buffers, generated gRPC stubs, CRN v2 wire grammar parser, and shared Go interfaces that define how plugins talk to the core. The SDK has zero dependencies on AGPL core code.
+The SDK lives in the Go module `github.com/wearedevilabs/cloudslash-plugin-sdk`, located at `./sdk`. It contains the protocol buffers, generated gRPC stubs, CRN v2 wire grammar parser, and shared Go interfaces that define how plugins talk to the core. The SDK has zero dependencies on AGPL core code.
 
 Third-party plugins depend on the SDK directly:
 
 ```bash
-go get github.com/DrSkyle/cloudslash-plugin-sdk@v1.0.0
+go get github.com/wearedevilabs/cloudslash-plugin-sdk@v1.0.0
 ```
 
 SDK files carry the SPDX header:

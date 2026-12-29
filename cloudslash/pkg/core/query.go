@@ -6,7 +6,7 @@ package core
 import (
 	"sort"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 // Query is a typed, read-only view over an immutable snapshot and analysis.

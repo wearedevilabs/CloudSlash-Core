@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package cloudslash.provider;
 
-option go_package = "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto";
+option go_package = "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto";
 
 // ViewModel represents a UI information model for TUI views.
 message ViewModel {

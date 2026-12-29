@@ -9,8 +9,8 @@
 package azure
 
 import (
-	crn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
-	graph "github.com/DrSkyle/cloudslash-plugin-sdk/shared/scangraph"
+	crn "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
+	graph "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scangraph"
 )
 
 // addNodeWithCost is a helper that calls g.AddNode then reads the node back

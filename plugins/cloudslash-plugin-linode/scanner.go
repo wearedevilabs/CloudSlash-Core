@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 var linodeFamilies = []struct{ path, service, kind string }{

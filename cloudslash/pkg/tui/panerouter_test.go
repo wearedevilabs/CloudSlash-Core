@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

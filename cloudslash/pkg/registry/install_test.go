@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 func TestVerifySDKManifestSignatureCoversSource(t *testing.T) {

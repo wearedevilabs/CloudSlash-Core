@@ -14,7 +14,7 @@ package rosetta
 import (
 	"sort"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 // ASTNode is a compiled cloud resource in the intermediate representation.

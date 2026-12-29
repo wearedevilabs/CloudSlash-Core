@@ -3,7 +3,7 @@
 
 package gcp
 
-import crn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+import crn "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 
 // toCRN constructs a CRN for a GCP resource.
 func toCRN(region, service, typ, id string) crn.CRN {

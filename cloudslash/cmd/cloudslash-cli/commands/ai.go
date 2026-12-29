@@ -13,7 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/aibridge"
 	"github.com/DrSkyle/cloudslash/v2/pkg/agent/guardrail"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"

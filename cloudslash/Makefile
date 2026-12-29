@@ -46,7 +46,7 @@ test:
 lint:
 	golangci-lint run
 
-# Cross-compile, publish GitHub Release, and update DrSkyle/homebrew-tap
+# Cross-compile, publish GitHub Release, and update wearedevilabs/homebrew-tap
 # Usage: make release VERSION=v2.3.0
 release:
 	./scripts/release.sh $(VERSION)

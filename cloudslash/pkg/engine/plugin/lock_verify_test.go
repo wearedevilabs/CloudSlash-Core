@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 func TestVerifyPluginBinary_RegistryLockIntegrity(t *testing.T) {

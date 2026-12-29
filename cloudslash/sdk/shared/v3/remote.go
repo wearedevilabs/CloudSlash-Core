@@ -11,7 +11,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/remote"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/remote"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"

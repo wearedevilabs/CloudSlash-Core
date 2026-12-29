@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	"github.com/hashicorp/go-plugin"
 )
 

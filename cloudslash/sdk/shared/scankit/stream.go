@@ -4,7 +4,7 @@
 package scankit
 
 import (
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 // DefaultBatchSize is the number of items sent per stream message.

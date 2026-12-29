@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepares (and optionally publishes) a tagged release of the plugin SDK as the
-# standalone module github.com/DrSkyle/cloudslash-plugin-sdk.
+# standalone module github.com/wearedevilabs/cloudslash-plugin-sdk.
 #
 #   scripts/release-sdk.sh v2.1.0            # dry run: build, vet, test, show the tag
 #   scripts/release-sdk.sh v2.1.0 --push     # also push the commit and tag
@@ -19,7 +19,7 @@ fi
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 sdk_dir="$repo_root/cloudslash/sdk"
-remote="${SDK_REMOTE:-https://github.com/DrSkyle/cloudslash-plugin-sdk.git}"
+remote="${SDK_REMOTE:-https://github.com/wearedevilabs/cloudslash-plugin-sdk.git}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

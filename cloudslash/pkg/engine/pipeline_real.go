@@ -20,9 +20,9 @@ import (
 
 	"github.com/hashicorp/go-plugin"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	internalconfig "github.com/DrSkyle/cloudslash/v2/pkg/config"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/heuristics"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/notifier"

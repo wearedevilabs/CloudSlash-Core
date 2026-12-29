@@ -3,7 +3,7 @@
 
 package aws
 
-import "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+import "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 
 // toCRN uses the shared wire contract so ARN IDs containing colons remain
 // a single escaped CRN segment.

@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"github.com/DrSkyle/cloudslash/v2/pkg/aibridge"
 	"github.com/DrSkyle/cloudslash/v2/pkg/auth"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
@@ -390,7 +390,7 @@ func runPluginCreate(cmd *cobra.Command, args []string) error {
 go 1.26
 
 require (
-	github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1
+	github.com/wearedevilabs/cloudslash-plugin-sdk v1.1.0-beta.1
 	github.com/hashicorp/go-plugin v1.7.0
 )
 `, opts.Author, pluginName)
@@ -661,8 +661,8 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/go-plugin"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 // {{.StructName}}Provider implements the CloudSlash universal gRPC provider & remediator plugin interfaces.
@@ -768,7 +768,7 @@ func main() {
 // pluginReadmeTmpl contains the developer instructions for a new plugin.
 const pluginReadmeTmpl = `# cloudslash-plugin-{{.NameLower}}
 
-CloudSlash provider plugin for **{{.Name}}** (Apache-2.0, built on ` + "`github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1`" + `).
+CloudSlash provider plugin for **{{.Name}}** (Apache-2.0, built on ` + "`github.com/wearedevilabs/cloudslash-plugin-sdk v1.1.0-beta.1`" + `).
 
 > Tip: See **[AGENTS.md](./AGENTS.md)** for the full CRN grammar, SDK v1.1.0-beta.1 proto reference, TUI property keys, and AI-assistant authoring rules.
 

@@ -14,7 +14,7 @@ import (
 	"google.golang.org/api/sqladmin/v1beta4"
 	"google.golang.org/api/storage/v1"
 
-	graph "github.com/DrSkyle/cloudslash-plugin-sdk/shared/scangraph"
+	graph "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scangraph"
 )
 
 // GCP OAuth2 scopes used for read-only access to GCP APIs.

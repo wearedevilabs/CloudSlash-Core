@@ -2,7 +2,7 @@
 
 ## Current state
 
-- The canonical SDK source is `cloudslash/sdk` (module `github.com/DrSkyle/cloudslash-plugin-sdk`, Apache-2.0).
+- The canonical SDK source is `cloudslash/sdk` (module `github.com/wearedevilabs/cloudslash-plugin-sdk`, Apache-2.0).
 - Core uses it through a local `replace` (`=> ./sdk`). The plugins in `plugins/` and the output of `cs plugin create` are pinned to the published tag `v1.1.0-beta.1`, with no local `replace`. After changing the SDK, publish a new tag with `scripts/release-sdk.sh` and bump the plugins.
 - `cs plugin create` generates a project that requires `v0.0.0` and replaces it with a local path to the SDK, so the generated plugin only builds on a machine that has this repository checked out.
 - Standalone plugin repositories (for example the GCP and GitHub ones) carry their own copy of the SDK under `sdk/`, and the shared workspace repository duplicates Core as well.

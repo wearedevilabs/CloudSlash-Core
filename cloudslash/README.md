@@ -20,7 +20,7 @@
 
 ```bash
 # Homebrew (macOS & Linux — installs `cloudslash` and `cs`)
-brew install drskyle/tap/cloudslash
+brew install wearedevilabs/tap/cloudslash
 
 # Or universal curl installer (SHA-256 verified)
 curl -fsSL https://cloudslash.dev/install.sh | bash

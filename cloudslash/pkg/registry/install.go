@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"golang.org/x/mod/semver"
 )
 

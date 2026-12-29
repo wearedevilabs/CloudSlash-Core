@@ -3,7 +3,7 @@ module github.com/DrSkyle/cloudslash-plugin-postgres
 go 1.26
 
 require (
-	github.com/DrSkyle/cloudslash-plugin-sdk v1.1.0-beta.1
+	github.com/wearedevilabs/cloudslash-plugin-sdk v1.1.0-beta.1
 	github.com/hashicorp/go-plugin v1.7.0
 )
 

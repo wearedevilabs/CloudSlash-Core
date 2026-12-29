@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	sdkcrn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	sdkcrn "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
 )
 

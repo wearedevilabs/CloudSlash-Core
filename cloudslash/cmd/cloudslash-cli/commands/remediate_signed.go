@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	sdkcrn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	sdkcrn "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/core"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/audit"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/capsule"

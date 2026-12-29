@@ -54,7 +54,7 @@ Most "unused resource" tools hand you a list and leave the risky part to you. Cl
 2. **Can I undo it?** Deletes are planned, previewed with a dry run, and captured as rollback state, so `cs revert` can restore what a plan removed.
 
 ```bash
-brew install drskyle/tap/cloudslash
+brew install wearedevilabs/tap/cloudslash
 cs plugin install aws && cs scan   # read-only; finds idle resources and estimates monthly savings
 cs tui             # explore the same findings in the terminal cockpit
 ```
@@ -99,7 +99,7 @@ CloudSlash is built on the same graph, so it also ships:
 ### Homebrew (macOS & Linux — Recommended)
 
 ```bash
-brew install drskyle/tap/cloudslash
+brew install wearedevilabs/tap/cloudslash
 ```
 
 ### Universal Installer (macOS & Linux, SHA-256 verified)
@@ -127,7 +127,7 @@ Upgrade anytime with `cs upgrade` (or `brew upgrade cloudslash`).
 
 ```bash
 # 1. Install
-brew install drskyle/tap/cloudslash
+brew install wearedevilabs/tap/cloudslash
 
 # 2. Initialize ~/.cloudslash config, local stores, and starter CEL policies
 cs init
@@ -232,7 +232,7 @@ Anyone can install your published plugin peer-to-peer with `cs plugin install gi
 | Path | Description | License |
 | :--- | :--- | :--- |
 | [`cloudslash/`](cloudslash/README.md) | Core engine, CLI (`cs`), 7-tab Charm v2 TUI, BadgerDB graph, `cel-go` policy mesh, local MCP server, S.A.U. executor | AGPL-3.0 |
-| [`cloudslash/sdk/`](cloudslash/sdk) | Standalone gRPC protobuf contract, CRN parser, and plugin interfaces (`github.com/DrSkyle/cloudslash-plugin-sdk`) | Apache-2.0 |
+| [`cloudslash/sdk/`](cloudslash/sdk) | Standalone gRPC protobuf contract, CRN parser, and plugin interfaces (`github.com/wearedevilabs/cloudslash-plugin-sdk`) | Apache-2.0 |
 | [`plugins/`](plugins/README.md) | Reference AWS plugin, starter plugins (`azure`, `gcp`, `k8s`, `linode`, `postgres`), and script runtime | Apache-2.0 |
 | [`cloudslash-registry/`](cloudslash-registry) | Compiled starter CEL policy packs (`aws-waste`, `cost-guardrails`, `soc2-compliance`, `dev-cleanup`, `aws-modernization`) | Apache-2.0 |
 

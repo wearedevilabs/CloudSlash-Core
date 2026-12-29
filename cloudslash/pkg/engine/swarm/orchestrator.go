@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/remediation"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/reversibility"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
