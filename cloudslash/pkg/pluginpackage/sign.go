@@ -12,7 +12,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 // ReadSigningKey accepts an unencrypted PKCS#8 PEM Ed25519 private key.

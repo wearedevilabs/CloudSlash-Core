@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"github.com/DrSkyle/cloudslash/v2/pkg/core"
 	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
 )

@@ -15,7 +15,7 @@ import (
 	"reflect"
 	"time"
 
-	sdkcrn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	sdkcrn "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 // PlanAttestation is the signer binding between a deterministic core

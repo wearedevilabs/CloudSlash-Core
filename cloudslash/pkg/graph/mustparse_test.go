@@ -3,7 +3,7 @@
 
 package graph
 
-import "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+import "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 
 // MustParse parses a CRN string for tests, returning a synthetic CRN when the
 // input predates the strict CRN format (e.g. the legacy "arn:*" fixtures).

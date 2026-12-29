@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/sau/crdt"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/DrSkyle/cloudslash/v2/pkg/resource"

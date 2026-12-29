@@ -7,7 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph/idx"
 	"github.com/DrSkyle/cloudslash/v2/pkg/sys/intern"
 	"github.com/RoaringBitmap/roaring"

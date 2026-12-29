@@ -15,8 +15,8 @@ import (
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	"github.com/DrSkyle/cloudslash/v2/pkg/version"
 )
 

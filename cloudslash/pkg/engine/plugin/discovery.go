@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"strings"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 // FindPlugin searches for a plugin executable by name.

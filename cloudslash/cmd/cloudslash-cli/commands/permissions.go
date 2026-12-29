@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"github.com/DrSkyle/cloudslash/v2/pkg/permissions"
 	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
 	"github.com/spf13/cobra"

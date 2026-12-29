@@ -14,7 +14,7 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
 	"golang.org/x/mod/modfile"
 )
@@ -59,7 +59,7 @@ func sourceFiles(ctx context.Context, options SourceOptions) (map[string][]byte,
 		return nil, errors.New("SDK checkout must contain go.mod")
 	}
 	sdk, err := modfile.Parse("go.mod", raw, nil)
-	if err != nil || sdk.Module == nil || sdk.Module.Mod.Path != "github.com/DrSkyle/cloudslash-plugin-sdk" || sdk.Go == nil {
+	if err != nil || sdk.Module == nil || sdk.Module.Mod.Path != "github.com/wearedevilabs/cloudslash-plugin-sdk" || sdk.Go == nil {
 		return nil, errors.New("SDK checkout has an invalid module declaration")
 	}
 	if info, err := os.Stat(filepath.Join(sdkPath, "shared", "v3", "remote.go")); err != nil || !info.Mode().IsRegular() {
@@ -81,13 +81,13 @@ func sourceFiles(ctx context.Context, options SourceOptions) (map[string][]byte,
 	if err := mod.AddGoStmt(sdk.Go.Version); err != nil {
 		return nil, err
 	}
-	if err := mod.AddRequire("github.com/DrSkyle/cloudslash-plugin-sdk", "v0.0.0"); err != nil {
+	if err := mod.AddRequire("github.com/wearedevilabs/cloudslash-plugin-sdk", "v0.0.0"); err != nil {
 		return nil, err
 	}
 	if err := mod.AddRequire("google.golang.org/grpc", grpcVersion); err != nil {
 		return nil, err
 	}
-	if err := mod.AddReplace("github.com/DrSkyle/cloudslash-plugin-sdk", "", sdkPath, ""); err != nil {
+	if err := mod.AddReplace("github.com/wearedevilabs/cloudslash-plugin-sdk", "", sdkPath, ""); err != nil {
 		return nil, err
 	}
 	modBytes, err := mod.Format()

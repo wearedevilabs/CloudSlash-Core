@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	crn "github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
-	graph "github.com/DrSkyle/cloudslash-plugin-sdk/shared/scangraph"
+	crn "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
+	graph "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scangraph"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/informers"

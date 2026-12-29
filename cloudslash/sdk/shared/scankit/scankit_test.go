@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 func TestGroupWaitsForEveryTask(t *testing.T) {

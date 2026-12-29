@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 func TestParseSettingFlags(t *testing.T) {

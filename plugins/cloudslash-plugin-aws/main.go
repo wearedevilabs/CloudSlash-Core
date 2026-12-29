@@ -13,8 +13,8 @@ import (
 
 	aws "github.com/DrSkyle/cloudslash-plugin-aws/internal/aws"
 	"github.com/DrSkyle/cloudslash-plugin-aws/internal/scan"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 // AWSProvider implements the CloudSlash gRPC provider contract for AWS. It is a

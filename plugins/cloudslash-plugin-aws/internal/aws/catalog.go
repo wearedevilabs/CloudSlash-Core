@@ -4,7 +4,7 @@
 package aws
 
 import (
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/permissions"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/permissions"
 )
 
 func init() {

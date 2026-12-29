@@ -3,7 +3,7 @@ package aws
 import (
 	"testing"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 func TestCRNWithARNID(t *testing.T) {

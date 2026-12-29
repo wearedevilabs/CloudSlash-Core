@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 // AllPluginsScope applies a setting to every plugin that declares its key.

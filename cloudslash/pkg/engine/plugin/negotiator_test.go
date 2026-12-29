@@ -7,7 +7,7 @@ import (
 	"context"
 	"testing"
 
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 // mockProvider implements ProviderGetter for testing

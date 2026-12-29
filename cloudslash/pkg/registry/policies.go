@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"github.com/DrSkyle/cloudslash/v2/pkg/core"
 )
 

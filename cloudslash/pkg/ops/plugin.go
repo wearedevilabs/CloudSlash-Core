@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	sdkmanifest "github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	sdkmanifest "github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 	"github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"
 	"github.com/DrSkyle/cloudslash/v2/pkg/registry"
 	"github.com/DrSkyle/cloudslash/v2/pkg/version"

@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/api/option"
 
-	graph "github.com/DrSkyle/cloudslash-plugin-sdk/shared/scangraph"
+	graph "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scangraph"
 
 	cloudfunctions "google.golang.org/api/cloudfunctions/v2"
 	dataproc "google.golang.org/api/dataproc/v1"

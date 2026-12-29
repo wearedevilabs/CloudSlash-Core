@@ -2141,7 +2141,7 @@ const file_sdk_shared_proto_provider_proto_rawDesc = "" +
 	"\fRenderDetail\x12(.cloudslash.provider.RenderDetailRequest\x1a).cloudslash.provider.RenderDetailResponse2h\n" +
 	"\n" +
 	"Remediator\x12Z\n" +
-	"\tRemediate\x12%.cloudslash.provider.RemediateRequest\x1a&.cloudslash.provider.RemediateResponseB7Z5github.com/DrSkyle/cloudslash-plugin-sdk/shared/protob\x06proto3"
+	"\tRemediate\x12%.cloudslash.provider.RemediateRequest\x1a&.cloudslash.provider.RemediateResponseB=Z;github.com/wearedevilabs/cloudslash-plugin-sdk/shared/protob\x06proto3"
 
 var (
 	file_sdk_shared_proto_provider_proto_rawDescOnce sync.Once

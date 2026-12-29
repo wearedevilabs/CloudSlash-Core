@@ -6,7 +6,7 @@ package graph
 import (
 	"testing"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 // MustCRN builds a deterministic CRN for test scenarios.

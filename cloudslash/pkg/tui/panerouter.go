@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	"google.golang.org/grpc"
 )
 

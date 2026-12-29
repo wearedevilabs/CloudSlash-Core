@@ -13,7 +13,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/v3"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/v3"
 	"github.com/DrSkyle/cloudslash/v2/pkg/core"
 	"github.com/DrSkyle/cloudslash/v2/pkg/worker"
 )

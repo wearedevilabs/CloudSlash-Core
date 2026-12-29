@@ -14,8 +14,8 @@ import (
 	"log/slog"
 
 	aws "github.com/DrSkyle/cloudslash-plugin-aws/internal/aws"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/scankit"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scankit"
 )
 
 // Run executes a full scan for the given config and streams nodes and edges to

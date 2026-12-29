@@ -6,7 +6,7 @@ package main
 import (
 	"testing"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/plugintest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/plugintest"
 )
 
 // TestPluginConformance runs the SDK conformance kit. The scan and preflight

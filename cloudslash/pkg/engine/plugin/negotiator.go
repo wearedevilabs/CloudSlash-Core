@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 )
 
 // NegotiationResult contains the outcome of capability negotiation.

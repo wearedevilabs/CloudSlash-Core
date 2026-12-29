@@ -13,9 +13,9 @@ import (
 	"github.com/hashicorp/go-plugin"
 
 	azure "github.com/DrSkyle/cloudslash-plugin-azure/azure"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
-	graph "github.com/DrSkyle/cloudslash-plugin-sdk/shared/scangraph"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
+	graph "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scangraph"
 )
 
 // AzureProvider implements the CloudSlash gRPC plugin contract for Microsoft Azure.

@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	"github.com/hashicorp/go-plugin"
 )
 

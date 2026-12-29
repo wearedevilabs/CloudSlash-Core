@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
 	"github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
 )

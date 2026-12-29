@@ -5,10 +5,10 @@
 # 1. Cross-compiles cloudslash for darwin/linux (amd64 & arm64) with version injected
 # 2. Packages GoReleaser-compatible tar.gz archives + checksums.txt
 # 3. Publishes the GitHub Release to wearedevilabs/CloudSlash via `gh`
-# 4. Updates DrSkyle/homebrew-tap/Formula/cloudslash.rb with new URLs + SHA-256s
+# 4. Updates wearedevilabs/homebrew-tap/Formula/cloudslash.rb with new URLs + SHA-256s
 #
 # All three user install channels update automatically:
-#   - brew install drskyle/tap/cloudslash  (brew upgrade cloudslash)
+#   - brew install wearedevilabs/tap/cloudslash  (brew upgrade cloudslash)
 #   - curl -fsSL https://cloudslash.dev/install.sh | bash
 #   - cs upgrade
 
@@ -21,7 +21,7 @@ if [[ -z "${VERSION}" || "${VERSION}" != v* ]]; then
 fi
 
 RELEASE_REPO="${CLOUDSLASH_RELEASE_REPO:-wearedevilabs/CloudSlash-Core}"
-TAP_REPO="${CLOUDSLASH_TAP_REPO:-DrSkyle/homebrew-tap}"
+TAP_REPO="${CLOUDSLASH_TAP_REPO:-wearedevilabs/homebrew-tap}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DIST_DIR="${ROOT_DIR}/dist/${VERSION}"
@@ -152,6 +152,6 @@ EOF
 
 echo ""
 echo "✓ Released CloudSlash ${VERSION}!"
-echo "  Homebrew:  brew install drskyle/tap/cloudslash  (or brew upgrade cloudslash)"
+echo "  Homebrew:  brew install wearedevilabs/tap/cloudslash  (or brew upgrade cloudslash)"
 echo "  Curl:      curl -fsSL https://cloudslash.dev/install.sh | bash"
 echo "  Self-upd:  cs upgrade"

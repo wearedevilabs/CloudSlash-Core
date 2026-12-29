@@ -5,7 +5,7 @@ set -euo pipefail
 
 tag="${1:?usage: $0 <tag>}"
 repo="${RELEASE_REPO:-wearedevilabs/CloudSlash-Core}"
-formula_url="${FORMULA_URL:-https://raw.githubusercontent.com/DrSkyle/homebrew-tap/main/Formula/cloudslash.rb}"
+formula_url="${FORMULA_URL:-https://raw.githubusercontent.com/wearedevilabs/homebrew-tap/main/Formula/cloudslash.rb}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

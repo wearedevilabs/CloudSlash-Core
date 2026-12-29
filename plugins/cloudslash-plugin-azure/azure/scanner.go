@@ -13,7 +13,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v6"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/sql/armsql"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage"
-	graph "github.com/DrSkyle/cloudslash-plugin-sdk/shared/scangraph"
+	graph "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scangraph"
 )
 
 // Scanner holds Azure API clients and the local graph for scan results.

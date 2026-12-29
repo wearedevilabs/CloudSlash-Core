@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"sync"
 
-	pb "github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/scankit"
+	pb "github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/scankit"
 )
 
 // EdgeType is a normalized relationship between two resources. It mirrors the

@@ -1,4 +1,4 @@
-module github.com/DrSkyle/cloudslash-plugin-sdk
+module github.com/wearedevilabs/cloudslash-plugin-sdk
 
 go 1.26
 

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/manifest"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/manifest"
 )
 
 // ParseInformationalProfile is the shared boundary for locally authored and

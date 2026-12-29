@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/privacy"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/privacy"
 )
 
 // ObservationRef never conflates observations of the same CRN from different

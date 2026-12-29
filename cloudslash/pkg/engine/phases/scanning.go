@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/proto"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/proto"
 	"github.com/DrSkyle/cloudslash/v2/pkg/graph"
 	"github.com/hashicorp/go-plugin"
 )

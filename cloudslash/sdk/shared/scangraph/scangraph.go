@@ -11,7 +11,7 @@ package scangraph
 import (
 	"sync"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 )
 
 // Node is a scanned resource with its properties and estimated monthly cost.

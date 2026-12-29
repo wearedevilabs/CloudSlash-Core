@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared"
 	"github.com/hashicorp/go-plugin"
 
 	engineplugin "github.com/DrSkyle/cloudslash/v2/pkg/engine/plugin"

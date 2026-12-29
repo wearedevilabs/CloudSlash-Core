@@ -4,7 +4,7 @@
 package graph
 
 import (
-	"github.com/DrSkyle/cloudslash-plugin-sdk/shared/crn"
+	"github.com/wearedevilabs/cloudslash-plugin-sdk/shared/crn"
 	"github.com/RoaringBitmap/roaring"
 )
 

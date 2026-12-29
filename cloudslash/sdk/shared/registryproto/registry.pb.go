@@ -1438,7 +1438,7 @@ const file_registry_proto_rawDesc = "" +
 	"\aResolve\x12&.cloudslash.registry.v1.ResolveRequest\x1a'.cloudslash.registry.v1.ResolveResponse\x12{\n" +
 	"\aPublish\x12&.cloudslash.registry.v1.PublishRequest\x1a'.cloudslash.registry.v1.PublishResponse\"\x1f\x82\xd3\xe4\x93\x02\x19:\x01*\"\x14/v1/registry/plugins\x12i\n" +
 	"\fCheckUpdates\x12+.cloudslash.registry.v1.CheckUpdatesRequest\x1a,.cloudslash.registry.v1.CheckUpdatesResponse\x12l\n" +
-	"\rReportInstall\x12,.cloudslash.registry.v1.ReportInstallRequest\x1a-.cloudslash.registry.v1.ReportInstallResponseB?Z=github.com/DrSkyle/cloudslash-plugin-sdk/shared/registryprotob\x06proto3"
+	"\rReportInstall\x12,.cloudslash.registry.v1.ReportInstallRequest\x1a-.cloudslash.registry.v1.ReportInstallResponseBEZCgithub.com/wearedevilabs/cloudslash-plugin-sdk/shared/registryprotob\x06proto3"
 
 var (
 	file_registry_proto_rawDescOnce sync.Once
